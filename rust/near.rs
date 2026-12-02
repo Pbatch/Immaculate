@@ -28,6 +28,15 @@ pub trait PerceptualHash: Sync {
     /// couldn't run. [`Infallible`] for methods that can't fail.
     type Error: Display + Send;
 
+    /// Whether hashing needs the decoded image pixels. `false` only for [`NoHash`].
+    const NEEDS_IMAGE: bool = true;
+
+    /// Hash value produced when [`Self::NEEDS_IMAGE`] is `false` and the image was not
+    /// decoded.
+    fn hash_without_image(&self) -> Option<Self::Hash> {
+        None
+    }
+
     /// Hashes the image. Returns `Ok(None)` if this image can't be hashed, e.g. because it
     /// is empty, so it is skipped.
     fn hash(&self, image: &DecodedImage) -> Result<Option<Self::Hash>, Self::Error>;
@@ -46,6 +55,11 @@ pub struct NoHash;
 impl PerceptualHash for NoHash {
     type Hash = ();
     type Error = Infallible;
+    const NEEDS_IMAGE: bool = false;
+
+    fn hash_without_image(&self) -> Option<()> {
+        Some(())
+    }
 
     fn hash(&self, _image: &DecodedImage) -> Result<Option<()>, Infallible> {
         Ok(Some(()))

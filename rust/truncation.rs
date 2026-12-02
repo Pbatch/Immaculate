@@ -39,6 +39,29 @@ pub fn is_truncated(bytes: &[u8]) -> bool {
     }
 }
 
+/// Index of the first `0xFF` byte in `bytes`, scanning 8 bytes at a time via SWAR.
+fn find_0xff(bytes: &[u8]) -> Option<usize> {
+    let (chunks, tail) = bytes.as_chunks::<8>();
+    for (index, chunk) in chunks.iter().enumerate() {
+        // Flipping every bit turns 0xFF bytes into 0x00, which the standard SWAR
+        // zero-byte test detects across all 8 bytes at once.
+        let inverted = !u64::from_ne_bytes(*chunk);
+        let has_zero =
+            inverted.wrapping_sub(0x0101_0101_0101_0101) & !inverted & 0x8080_8080_8080_8080;
+        if has_zero != 0 {
+            let offset = if cfg!(target_endian = "little") {
+                (has_zero.trailing_zeros() / 8) as usize
+            } else {
+                (has_zero.leading_zeros() / 8) as usize
+            };
+            return Some(index * 8 + offset);
+        }
+    }
+    tail.iter()
+        .position(|&byte| byte == 0xFF)
+        .map(|offset| chunks.len() * 8 + offset)
+}
+
 /// Whether `bytes`, a JPEG file after its start-of-image marker, ends before its
 /// end-of-image marker.
 ///
@@ -49,7 +72,7 @@ pub fn is_truncated(bytes: &[u8]) -> bool {
 fn jpeg_is_truncated(bytes: &[u8]) -> bool {
     let mut rest = bytes;
     loop {
-        let Some(start) = rest.iter().position(|&byte| byte == 0xFF) else {
+        let Some(start) = find_0xff(rest) else {
             return true;
         };
         // Any number of 0xFF fill bytes can come before a marker

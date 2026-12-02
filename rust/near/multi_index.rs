@@ -7,6 +7,8 @@
 //! it, finds every match. The candidates found are then checked against the full hash, so
 //! the results are exactly those of comparing every pair.
 
+use rayon::prelude::*;
+
 use super::pdq::{Bits, distance};
 
 /// Number of chunks each hash is split into.
@@ -40,30 +42,28 @@ impl MultiIndex {
             .filter(|mask| mask.count_ones() <= radius)
             .collect();
 
-        // A counting sort of the positions by each chunk's value. Positions are visited in
-        // order, so each bucket is ascending.
+        // A counting sort of the positions by each chunk's value, parallelised across the 16
+        // independent chunks. Positions are visited in order, so each bucket is ascending.
         let mut starts = vec![0; CHUNKS * (CHUNK_VALUES + 1)];
         let mut positions = vec![0; CHUNKS * hashes.len()];
-        for (chunk, (starts, positions)) in starts
-            .as_chunks_mut::<{ CHUNK_VALUES + 1 }>()
-            .0
-            .iter_mut()
-            .zip(positions.chunks_exact_mut(hashes.len().max(1)))
+        starts
+            .par_chunks_exact_mut(CHUNK_VALUES + 1)
+            .zip(positions.par_chunks_exact_mut(hashes.len().max(1)))
             .enumerate()
-        {
-            for bits in &hashes {
-                starts[chunk_value(bits, chunk) + 1] += 1;
-            }
-            for value in 0..CHUNK_VALUES {
-                starts[value + 1] += starts[value];
-            }
-            let mut next = starts.to_vec();
-            for (bits, position) in hashes.iter().zip(0..len) {
-                let slot = &mut next[chunk_value(bits, chunk)];
-                positions[*slot as usize] = position;
-                *slot += 1;
-            }
-        }
+            .for_each(|(chunk, (starts, positions))| {
+                for bits in &hashes {
+                    starts[chunk_value(bits, chunk) + 1] += 1;
+                }
+                for value in 0..CHUNK_VALUES {
+                    starts[value + 1] += starts[value];
+                }
+                let mut next = starts.to_vec();
+                for (bits, position) in hashes.iter().zip(0..len) {
+                    let slot = &mut next[chunk_value(bits, chunk)];
+                    positions[*slot as usize] = position;
+                    *slot += 1;
+                }
+            });
 
         Some(Self {
             hashes,
@@ -92,6 +92,9 @@ impl MultiIndex {
             for &mask in &self.masks {
                 let probe = value ^ usize::from(mask);
                 let bucket = &positions[starts[probe] as usize..starts[probe + 1] as usize];
+                if bucket.last().is_none_or(|&position| (position as usize) < first) {
+                    continue;
+                }
                 let later = bucket.partition_point(|&position| (position as usize) < first);
                 for &position in &bucket[later..] {
                     let position = position as usize;

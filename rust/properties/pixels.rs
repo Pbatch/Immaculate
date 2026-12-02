@@ -217,11 +217,90 @@ impl PixelStats {
     pub fn is_blurry(&self, sharpness: f64) -> bool {
         let mut values = Moments::default();
         for pixel in self.thumbnail.pixels() {
-            values.add(f64::from(pixel.0[0]));
+            values.add_u8(pixel.0[0]);
         }
         laplacian_spread(&self.thumbnail)
             .is_some_and(|spread| values.std() >= FLAT_SPREAD && spread < sharpness)
     }
+}
+
+/// Whether every RGB pixel's channels differ by at most `tolerance`, stopping at the first
+/// colorful pixel.
+pub fn is_grayscale_rgb(pixels: &[u8], tolerance: u8) -> bool {
+    pixels.as_chunks::<3>().0.iter().all(|&[r, g, b]| {
+        let max = r.max(g).max(b);
+        let min = r.min(g).min(b);
+        max - min <= tolerance
+    })
+}
+
+/// Whether fewer than `fraction` of the `CHANNELS`-byte pixels satisfy `predicate`, stopping
+/// as soon as enough pixels do.
+fn below_fraction<const CHANNELS: usize>(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    fraction: f64,
+    predicate: impl Fn(u32) -> bool,
+) -> bool {
+    let total = f64::from(width) * f64::from(height);
+    let mut count = 0_u64;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "pixel counts are far below 2^53"
+    )]
+    let reached = |count: u64| count as f64 / total >= fraction;
+    if reached(0) {
+        return false;
+    }
+    for row in pixels.chunks_exact(CHANNELS * width as usize) {
+        let mut row_count = 0_u32;
+        for pixel in row.as_chunks::<CHANNELS>().0 {
+            let [r, g, b] = if CHANNELS == 1 {
+                [pixel[0]; 3]
+            } else {
+                [pixel[0], pixel[1], pixel[2]]
+            };
+            let [wr, wg, wb] = [r, g, b].map(u32::from);
+            let squared = BRIGHTNESS_WEIGHTS[0] * wr * wr
+                + BRIGHTNESS_WEIGHTS[1] * wg * wg
+                + BRIGHTNESS_WEIGHTS[2] * wb * wb;
+            row_count += u32::from(predicate(squared));
+        }
+        count += u64::from(row_count);
+        if reached(count) {
+            return false;
+        }
+    }
+    !reached(count)
+}
+
+/// Whether the image is dark, stopping as soon as enough pixels are bright.
+pub fn is_dark<const CHANNELS: usize>(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    brightness: f64,
+    fraction: f64,
+) -> bool {
+    let threshold = bright_level(brightness);
+    below_fraction::<CHANNELS>(pixels, width, height, fraction, |squared| {
+        squared >= threshold
+    })
+}
+
+/// Whether the image is light, stopping as soon as enough pixels are not light.
+pub fn is_light<const CHANNELS: usize>(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    brightness: f64,
+    fraction: f64,
+) -> bool {
+    let threshold = not_light_level(brightness);
+    below_fraction::<CHANNELS>(pixels, width, height, fraction, |squared| {
+        squared <= threshold
+    })
 }
 
 /// `value * to / from`, rounded down, for `value` at most `from`.

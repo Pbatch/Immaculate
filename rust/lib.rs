@@ -33,8 +33,8 @@ use rayon::prelude::*;
 
 use crate::error::DedupError;
 use crate::images::{
-    DecodedImage, IMAGE_EXTENSIONS, Images, decode_image, first_identical_files, load_image,
-    pixel_hash,
+    DecodedImage, IMAGE_EXTENSIONS, Images, decode_image, first_identical_files, image_dimensions,
+    load_image, pixel_hash,
 };
 use crate::near::{NoHash, PHash, Pdq, PerceptualHash, Sscd, pdq, sscd};
 use crate::progress::{Progress, run_with_progress};
@@ -75,6 +75,16 @@ struct ImageResults<H> {
     truncated: bool,
 }
 
+/// Whether only dimension checks run (not exact/near duplicates, pixel checks, truncation,
+/// or a checkless corrupt-image scan), so only image headers need to be read.
+const fn dimensions_only<P: PerceptualHash>(checks: &Checks) -> bool {
+    !P::NEEDS_IMAGE
+        && !checks.exact
+        && !checks.truncated
+        && !checks.properties.needs_pixels()
+        && checks.properties.needs_dimensions()
+}
+
 /// Hashes and measures the image at `path`, or returns `None` if it can't be decoded or is
 /// empty.
 fn analyse_image<P: PerceptualHash>(
@@ -82,6 +92,20 @@ fn analyse_image<P: PerceptualHash>(
     method: &P,
     checks: &Checks,
 ) -> Result<Option<ImageResults<P::Hash>>, DedupError> {
+    if dimensions_only::<P>(checks) {
+        let Some((width, height)) = image_dimensions(path) else {
+            return Ok(None);
+        };
+        if width == 0 || height == 0 {
+            return Ok(None);
+        }
+        return Ok(method.hash_without_image().map(|perceptual| ImageResults {
+            pixels: None,
+            perceptual,
+            properties: checks.properties.measure_dimensions(width, height),
+            truncated: false,
+        }));
+    }
     let Ok(bytes) = fs::read(path) else {
         return Ok(None);
     };
@@ -192,8 +216,13 @@ fn find_image_issues<P: PerceptualHash>(
     let images = images.list(&progress.cancelled)?;
     // Only this function sets it, once
     let _ = progress.total.set(images.len());
-    // Byte-identical files are decoded and analysed once, through the first of them
-    let firsts = first_identical_files(&images, &progress.cancelled)?;
+    // Byte-identical files are decoded and analysed once, through the first of them.
+    // Dimension-only checks only read a tiny header, so skip reading full files to dedup.
+    let firsts = if dimensions_only::<P>(checks) {
+        (0..images.len()).collect()
+    } else {
+        first_identical_files(&images, &progress.cancelled)?
+    };
     let mut copies = vec![0; images.len()];
     for &first in &firsts {
         copies[first] += 1;

@@ -72,7 +72,7 @@ uv run benchmark/benchmark_checks.py --check duplicates --checker immaculate cle
 
 | | Time | Peak memory | Images found |
 |---|---:|---:|---:|
-| Immaculate | **0.70 s** | **356 MiB** | 0 |
+| Immaculate | **0.51 s** | **380 MiB** | 0 |
 | fastdup | 3.41 s | 436 MiB | 0 |
 | CleanVision | 12.31 s | 3,364 MiB | 0 |
 
@@ -84,7 +84,7 @@ uv run benchmark/benchmark_checks.py --check dark --checker immaculate cleanvisi
 
 | | Time | Peak memory | Images found |
 |---|---:|---:|---:|
-| Immaculate | **0.72 s** | **337 MiB** | 0 |
+| Immaculate | **0.51 s** | **391 MiB** | 0 |
 | fastdup | 3.47 s | 437 MiB | 0 |
 | CleanVision | 12.46 s | 3,334 MiB | 0 |
 
@@ -119,7 +119,7 @@ uv run benchmark/benchmark_checks.py --check low_information --checker immaculat
 
 | | Time | Peak memory | Images found |
 |---|---:|---:|---:|
-| Immaculate | **0.50 s** | **360 MiB** | 3 |
+| Immaculate | **0.08 s** | **69 MiB** | 3 |
 | CleanVision | 1.47 s | 576 MiB | 3 |
 
 ```bash
@@ -130,7 +130,7 @@ uv run benchmark/benchmark_checks.py --check odd_aspect_ratio --checker immacula
 
 | | Time | Peak memory | Images found |
 |---|---:|---:|---:|
-| Immaculate | **0.48 s** | **340 MiB** | 0 |
+| Immaculate | **0.08 s** | **71 MiB** | 0 |
 | CleanVision | 1.47 s | 571 MiB | 0 |
 
 ```bash
@@ -141,7 +141,7 @@ uv run benchmark/benchmark_checks.py --check odd_size --checker immaculate clean
 
 | | Time | Peak memory | Images found |
 |---|---:|---:|---:|
-| Immaculate | **0.67 s** | **371 MiB** | 0 |
+| Immaculate | **0.52 s** | **386 MiB** | 0 |
 | CleanVision | 1.47 s | 531 MiB | 0 |
 
 ```bash
