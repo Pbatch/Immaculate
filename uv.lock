@@ -294,8 +294,7 @@ version = "0.4.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
-sscd = [
-    { name = "immaculate-onnx" },
+onnx = [
     { name = "onnxruntime", version = "1.23.2", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine == 'x86_64' and sys_platform == 'darwin'" },
     { name = "onnxruntime", version = "1.32.0", source = { registry = "https://pypi.org/simple" }, marker = "platform_machine != 'x86_64' or sys_platform != 'darwin'" },
 ]
@@ -325,11 +324,8 @@ docs = [
 ]
 
 [package.metadata]
-requires-dist = [
-    { name = "immaculate-onnx", marker = "extra == 'sscd'", editable = "immaculate-onnx" },
-    { name = "onnxruntime", marker = "extra == 'sscd'", specifier = ">=1.17" },
-]
-provides-extras = ["sscd"]
+requires-dist = [{ name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.17" }]
+provides-extras = ["onnx"]
 
 [package.metadata.requires-dev]
 benchmark = [

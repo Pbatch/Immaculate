@@ -15,6 +15,7 @@ from immaculate._checks import (
     OddAspectRatio,
     OddSize,
     Truncated,
+    VerticallyFlipped,
 )
 from immaculate._issues import Issues, find_issues
 
@@ -34,6 +35,7 @@ __all__ = [
     "OddAspectRatio",
     "OddSize",
     "Truncated",
+    "VerticallyFlipped",
     "find_issues",
 ]
 __version__ = "0.4.0"

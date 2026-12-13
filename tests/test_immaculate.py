@@ -34,12 +34,13 @@ from immaculate import (
     OddAspectRatio,
     OddSize,
     Truncated,
+    VerticallyFlipped,
     _core,
     find_issues,
 )
 from immaculate.__main__ import cli
 from immaculate.__main__ import main as cli_main
-from immaculate._checks import CHECKS
+from immaculate._checks import CHECKS, DEFAULT_CHECKS
 from immaculate._issues import _onnxruntime_library
 
 METHODS: tuple[Method, ...] = get_args(Method.__value__)
@@ -287,18 +288,88 @@ def test_sscd_needs_onnxruntime(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: Method
 ) -> None:
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
-    with pytest.raises(ModuleNotFoundError, match=re.escape('pip install "immaculate[sscd]"')):
+    with pytest.raises(ModuleNotFoundError, match=re.escape('pip install "immaculate[onnx]"')):
         find_duplicates(tmp_path, method)
 
 
-@pytest.mark.parametrize("method", ["sscd", "sscd_distilled"])
-def test_sscd_needs_its_models(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, method: Method
-) -> None:
-    # None in sys.modules makes importing the package raise ModuleNotFoundError
+def test_onnx_model_download_and_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib  # noqa: PLC0415
+    import io  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    from immaculate import _models  # noqa: PLC0415
+
+    payload = b"fake-onnx-model-bytes"
+    sha256 = hashlib.sha256(payload).hexdigest()
+    spec = _models.ModelSpec(
+        repo_id="PBatch23888/immaculate-duplication",
+        filename="test_model.onnx",
+        revision="deadbeef",
+        sha256=sha256,
+    )
+    monkeypatch.setitem(_models.MODELS, "test_model", spec)
+    monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
     monkeypatch.setitem(sys.modules, "immaculate_onnx", None)
-    with pytest.raises(ModuleNotFoundError, match=re.escape('pip install "immaculate[sscd]"')):
-        find_duplicates(tmp_path, method)
+
+    calls: list[str] = []
+
+    def fake_urlopen(request: urllib.request.Request, *, timeout: float) -> io.BytesIO:
+        assert timeout > 0
+        calls.append(request.full_url)
+        return io.BytesIO(payload)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    first = _models.resolve_model("test_model", 'method "test_model"')
+    assert first.read_bytes() == payload
+    assert calls == [
+        "https://huggingface.co/PBatch23888/immaculate-duplication/resolve/deadbeef/test_model.onnx"
+    ]
+
+    # Second lookup hits the cache without touching the network
+    second = _models.resolve_model("test_model", 'method "test_model"')
+    assert second == first
+    assert len(calls) == 1
+
+
+def test_onnx_model_sha256_mismatch_and_model_dir_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import io  # noqa: PLC0415
+    import urllib.request  # noqa: PLC0415
+
+    from immaculate import _models  # noqa: PLC0415
+
+    spec = _models.ModelSpec(
+        repo_id="PBatch23888/immaculate-duplication",
+        filename="test_model.onnx",
+        revision="deadbeef",
+        sha256="0" * 64,
+    )
+    monkeypatch.setitem(_models.MODELS, "test_model", spec)
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(cache_root))
+    monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
+    monkeypatch.setitem(sys.modules, "immaculate_onnx", None)
+    monkeypatch.setattr(
+        urllib.request, "urlopen", lambda _req, **_kw: io.BytesIO(b"corrupted-bytes")
+    )
+
+    with pytest.raises(RuntimeError, match="SHA-256 mismatch"):
+        _models.resolve_model("test_model", 'method "test_model"')
+    # Temp files are cleaned up on failure
+    assert list((cache_root / "models").glob("*")) == []
+
+    # IMMACULATE_MODEL_DIR overrides both cache and Hub download
+    local_dir = tmp_path / "local_models"
+    local_dir.mkdir()
+    monkeypatch.setenv("IMMACULATE_MODEL_DIR", str(local_dir))
+    with pytest.raises(FileNotFoundError, match="IMMACULATE_MODEL_DIR"):
+        _models.resolve_model("test_model", 'method "test_model"')
+    local_file = local_dir / "test_model.onnx"
+    local_file.write_bytes(b"local-override")
+    assert _models.resolve_model("test_model", 'method "test_model"') == local_file
 
 
 def test_core_needs_a_model_for_sscd(tmp_path: Path) -> None:
@@ -613,6 +684,7 @@ def test_issues_runs_only_the_checks_given(tmp_path: Path) -> None:
         grayscale=None,
         low_contrast=None,
         truncated=None,
+        vertically_flipped=None,
         skipped=[],
     )
 
@@ -687,7 +759,8 @@ def test_skipped_images_have_no_other_issues(tmp_path: Path) -> None:
     issues = find_issues(tmp_path)
 
     assert issues.skipped == [corrupt, empty]
-    assert all(getattr(issues, name) == [] for name in CHECKS)
+    assert all(getattr(issues, name) == [] for name in DEFAULT_CHECKS)
+    assert issues.vertically_flipped is None
 
 
 def test_truncated_files_are_found(tmp_path: Path) -> None:
@@ -730,6 +803,10 @@ def test_truncated_files_are_found(tmp_path: Path) -> None:
         (lambda: Grayscale(tolerance=256), "Grayscale.tolerance must be from 0 to 255"),
         (lambda: OddAspectRatio(ratio=1.5), "OddAspectRatio.ratio must be from 0 to 1"),
         (lambda: LowContrast(contrast=-0.1), "LowContrast.contrast must be from 0 to 1"),
+        (
+            lambda: VerticallyFlipped(confidence=1.5),
+            "VerticallyFlipped.confidence must be from 0 to 1",
+        ),
         (lambda: NearDuplicates("ahash"), "Unknown method"),  # ty: ignore[invalid-argument-type]
     ],
 )
@@ -839,3 +916,127 @@ def test_cli_rejects_bad_settings(
         cli([str(tmp_path), *arguments])
     assert exited.value.code == 2  # noqa: PLR2004 - argparse's usage error code
     assert message in capsys.readouterr().err
+
+
+def _constant_probability_onnx(probability: float) -> bytes:
+    """Builds a minimal valid ONNX model (opset 17) taking `image: uint8[1, 128, 128, 3]`
+    and outputting `probability: float32[1, 1]` equal to `[[probability]]`."""
+    import struct  # noqa: PLC0415
+
+    varint_more = 0x80
+
+    def varint(value: int) -> bytes:
+        out = bytearray()
+        while value >= varint_more:
+            out.append((value & 0x7F) | varint_more)
+            value >>= 7
+        out.append(value)
+        return bytes(out)
+
+    def tag(field: int, wire: int) -> bytes:
+        return varint((field << 3) | wire)
+
+    def field_int(field: int, value: int) -> bytes:
+        return tag(field, 0) + varint(value)
+
+    def field_bytes(field: int, data: bytes) -> bytes:
+        return tag(field, 2) + varint(len(data)) + data
+
+    def dim(value: int) -> bytes:
+        return field_int(1, value)
+
+    def tensor_value_info(name: str, elem_type: int, dims: list[int]) -> bytes:
+        shape = b"".join(field_bytes(1, dim(d)) for d in dims)
+        tensor_type = field_int(1, elem_type) + field_bytes(2, shape)
+        type_proto = field_bytes(1, tensor_type)
+        return field_bytes(1, name.encode()) + field_bytes(2, type_proto)
+
+    # Constant initializer `const_prob` of shape [1, 1], float32 (elem_type=1)
+    init = (
+        field_int(1, 1)
+        + field_int(1, 1)
+        + field_int(2, 1)
+        + field_bytes(8, b"const_prob")
+        + field_bytes(9, struct.pack("<f", probability))
+    )
+    node = (
+        field_bytes(1, b"const_prob") + field_bytes(2, b"probability") + field_bytes(4, b"Identity")
+    )
+    # uint8 = 2, float32 = 1
+    graph_input = tensor_value_info("image", 2, [1, 128, 128, 3])
+    graph_output = tensor_value_info("probability", 1, [1, 1])
+    graph = (
+        field_bytes(1, node)
+        + field_bytes(2, b"constant_flip")
+        + field_bytes(5, init)
+        + field_bytes(11, graph_input)
+        + field_bytes(12, graph_output)
+    )
+    opset = field_int(2, 17)
+    return field_int(1, 8) + field_bytes(7, graph) + field_bytes(8, opset)
+
+
+def test_vertically_flipped_check_and_shared_onnx_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import immaculate_onnx  # noqa: PLC0415
+
+    model = tmp_path / "vertical_flip.onnx"
+    model.write_bytes(_constant_probability_onnx(0.95))
+    monkeypatch.setitem(immaculate_onnx.MODELS, "vertical_flip", model)
+
+    image = save(make_image(1), tmp_path / "a.png")
+    corrupt = tmp_path / "corrupt.png"
+    corrupt.write_bytes(b"not an image")
+
+    # Runs alongside SSCD in the same call, sharing ONNX Runtime's process environment
+    issues = find_issues(
+        tmp_path, [NearDuplicates("sscd_distilled"), VerticallyFlipped(confidence=0.9)]
+    )
+    assert issues.vertically_flipped == [image]
+    assert issues.skipped == [corrupt]
+
+    # Raising confidence above the model's score stops flagging the image
+    strict = find_issues(tmp_path, [VerticallyFlipped(confidence=0.99)])
+    assert strict.vertically_flipped == []
+    assert strict.skipped == [corrupt]
+
+
+def test_vertically_flipped_missing_dependencies_and_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
+    with pytest.raises(ModuleNotFoundError, match=re.escape('pip install "immaculate[onnx]"')):
+        find_issues(tmp_path, [VerticallyFlipped()])
+
+    monkeypatch.undo()
+    monkeypatch.setitem(sys.modules, "immaculate_onnx", None)
+    monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(tmp_path / "empty_cache"))
+    monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
+    with pytest.raises(FileNotFoundError, match="vertically_flipped"):
+        find_issues(tmp_path, [VerticallyFlipped()])
+
+    monkeypatch.undo()
+    import immaculate_onnx  # noqa: PLC0415
+
+    monkeypatch.setitem(immaculate_onnx.MODELS, "vertical_flip", tmp_path / "missing.onnx")
+    monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(tmp_path / "empty_cache"))
+    monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
+    with pytest.raises(FileNotFoundError, match="vertically_flipped"):
+        find_issues(tmp_path, [VerticallyFlipped()])
+
+    with pytest.raises(ValueError, match="needs a model"):
+        _core.find_issues(
+            tmp_path,
+            vertically_flipped=VerticallyFlipped(),
+            onnxruntime=_onnxruntime_library("vertical_flip"),
+        )
+    bad_model = tmp_path / "bad.onnx"
+    bad_model.write_bytes(b"not a model")
+    with pytest.raises(RuntimeError, match="Couldn't load vertical flip model"):
+        _core.find_issues(
+            tmp_path,
+            vertically_flipped=VerticallyFlipped(),
+            vertical_flip_model=bad_model,
+            onnxruntime=_onnxruntime_library("vertical_flip"),
+        )

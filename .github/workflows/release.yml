@@ -1,6 +1,6 @@
 name: Release
 
-# Builds the sdist and a wheel for each platform ONNX Runtime has wheels for, so the sscd extra
+# Builds the sdist and a wheel for each platform ONNX Runtime has wheels for, so the onnx extra
 # installs wherever Immaculate does, tests each wheel on its own platform, and on a version tag
 # publishes them to PyPI; see DEPLOYMENT.md. The immaculate-onnx package has its own workflow,
 # release-onnx.yml
@@ -94,11 +94,4 @@ jobs:
       # PyPI never accepts a version twice, so a tag like v0.1.0-test mustn't upload 0.1.0
       - name: Check the tag matches the version
         run: test -f "dist/immaculate-${GITHUB_REF_NAME#v}.tar.gz"
-      # Otherwise installing the sscd extra would fail; release-onnx.yml publishes it
-      - name: Check the pinned immaculate-onnx is on PyPI
-        run: |
-          version=$(tar -xzOf dist/immaculate-*.tar.gz --wildcards '*/PKG-INFO' \
-            | sed -n 's/^Requires-Dist: immaculate-onnx==\([^ ;]*\).*/\1/p')
-          test -n "$version"
-          curl -fsS -o /dev/null "https://pypi.org/pypi/immaculate-onnx/$version/json"
       - uses: pypa/gh-action-pypi-publish@release/v1

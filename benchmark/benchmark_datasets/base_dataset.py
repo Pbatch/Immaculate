@@ -73,6 +73,10 @@ class Dataset(ABC):
         """Labelled duplicates for the images in `images_dir`, if the dataset has them."""
         return None
 
+    def image_ground_truth(self, images_dir: Path, check: str) -> set[Path] | None:  # noqa: ARG002
+        """Labelled images for `check` in `images_dir`, if the dataset has them."""
+        return None
+
 
 def fetch(url: str, path: Path) -> Path:
     """Download `url` to `path` unless it's already there."""

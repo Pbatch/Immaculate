@@ -3,7 +3,6 @@
 mod multi_index;
 pub mod pdq;
 mod phash;
-mod side_cache;
 pub mod sscd;
 
 use std::convert::Infallible;

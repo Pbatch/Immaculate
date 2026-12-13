@@ -42,7 +42,7 @@ Finds sets of near-duplicate images. When exact duplicates are found too, near-d
 | `"sscd"` | Embeddings from Meta's SSCD copy detection model with cosine similarity of at least 0.75 | Heavier edits than hashes, such as crops and overlays, but much slower |
 | `"sscd_distilled"` | As `"sscd"`, but with a small MobileNetV4 model trained to reproduce SSCD's embeddings | As `"sscd"`, about 4x faster, at some cost in recall |
 
-With `"pdq"`, `"sscd"` and `"sscd_distilled"`, matches chain: if A matches B and B matches C, all three are one set. The SSCD methods need the `sscd` extra, which installs ONNX Runtime and the models: `pip install "immaculate[sscd]"`.
+With `"pdq"`, `"sscd"` and `"sscd_distilled"`, matches chain: if A matches B and B matches C, all three are one set. The SSCD methods need the `onnx` extra, which installs ONNX Runtime and the models: `pip install "immaculate[onnx]"`.
 
 The thresholds aren't settings. See the [benchmarks](benchmarks.md) for how the methods compare.
 

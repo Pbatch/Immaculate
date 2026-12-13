@@ -12,12 +12,15 @@ from immaculate._checks import (
     Method,
     OddAspectRatio,
     OddSize,
+    VerticallyFlipped,
 )
 
 IMAGE_EXTENSIONS: tuple[str, ...]
 METHODS: tuple[Method, ...]
 PDQ_THRESHOLD: int
 SSCD_THRESHOLD: float
+VERTICAL_FLIP_CONFIDENCE: float
+VERTICAL_FLIP_SIZE: int
 
 def find_issues(
     input_dir: str | PathLike[str] | Iterable[str | PathLike[str]],
@@ -35,10 +38,13 @@ def find_issues(
     grayscale: Grayscale | None = None,
     low_contrast: LowContrast | None = None,
     truncated: bool = False,
+    vertically_flipped: VerticallyFlipped | None = None,
+    vertical_flip_model: str | PathLike[str] | None = None,
     progress: Callable[[int, int], object] | None = None,
 ) -> tuple[
     list[list[Path]],
     list[list[Path]],
+    list[Path],
     list[Path],
     list[Path],
     list[Path],

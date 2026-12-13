@@ -7,7 +7,7 @@ from pathlib import Path
 from immaculate import _core
 from immaculate._checks import (
     CHECK_TYPES,
-    CHECKS,
+    DEFAULT_CHECKS,
     Blurry,
     Check,
     Dark,
@@ -19,10 +19,12 @@ from immaculate._checks import (
     NearDuplicates,
     OddAspectRatio,
     OddSize,
+    VerticallyFlipped,
 )
+from immaculate._models import resolve_model
 
 SSCD_METHODS = ("sscd", "sscd_distilled")
-"""The methods that need the `sscd` extra, which installs ONNX Runtime and their models."""
+"""The methods that need the `onnx` extra, which installs ONNX Runtime and their models."""
 
 
 def _check_of[C: Check](checks: dict[str, Check], kind: type[C]) -> C | None:
@@ -58,6 +60,8 @@ class Issues:
     """Images with low contrast; see `LowContrast`."""
     truncated: list[Path] | None
     """Images whose files end early; see `Truncated`."""
+    vertically_flipped: list[Path] | None
+    """Upside-down (vertically flipped) images; see `VerticallyFlipped`."""
     skipped: list[Path]
     """Images that could not be read or decoded, or are empty, whatever checks ran. No other
     field includes them."""
@@ -88,7 +92,7 @@ def resolve_checks(issues: Iterable[Check] | None) -> dict[str, Check]:
     check.
     """
     if issues is None:
-        return {name: check() for name, check in CHECKS.items()}
+        return {name: check() for name, check in DEFAULT_CHECKS.items()}
     checks: dict[str, Check] = {}
     for check in issues:
         if not isinstance(check, CHECK_TYPES):
@@ -139,17 +143,26 @@ def find_issues(
     Raises `FileNotFoundError` or `NotADirectoryError` if `input_dir` is a path but not a
     folder, `OSError` if part of the folder cannot be read (listed files that cannot be read
     are skipped instead), `ValueError` for a check given twice, `TypeError` if `issues`
-    holds anything that isn't a check, `ModuleNotFoundError` if the `"sscd"` or
-    `"sscd_distilled"` method is used without the `sscd` extra, and
+    holds anything that isn't a check, `ModuleNotFoundError` if an ONNX-backed check (`"sscd"`,
+    `"sscd_distilled"`, or `VerticallyFlipped`) is used without the `onnx` extra, and
     `RuntimeError` if ONNX Runtime can't load the model.
     """
     checks = resolve_checks(issues)
     near = _check_of(checks, NearDuplicates)
     method = near.method if near else None
-    model, onnxruntime = (
-        (_sscd_model(method), _onnxruntime_library(method))
-        if method in SSCD_METHODS
-        else (None, None)
+    vertically_flipped = _check_of(checks, VerticallyFlipped)
+    uses_sscd = method in SSCD_METHODS
+    if uses_sscd:
+        onnxruntime = _onnxruntime_library(f'method "{method}"')
+    elif vertically_flipped is not None:
+        onnxruntime = _onnxruntime_library('check "vertically_flipped"')
+    else:
+        onnxruntime = None
+    model = _onnx_model(method, f'method "{method}"') if uses_sscd and method is not None else None
+    vertical_flip_model = (
+        _onnx_model("vertical_flip", 'check "vertically_flipped"')
+        if vertically_flipped is not None
+        else None
     )
     (
         exact_duplicates,
@@ -164,6 +177,7 @@ def find_issues(
         grayscale,
         low_contrast,
         truncated,
+        flipped,
     ) = _core.find_issues(
         input_dir,
         exact="exact_duplicates" in checks,
@@ -179,6 +193,8 @@ def find_issues(
         grayscale=_check_of(checks, Grayscale),
         low_contrast=_check_of(checks, LowContrast),
         truncated="truncated" in checks,
+        vertically_flipped=vertically_flipped,
+        vertical_flip_model=vertical_flip_model,
         progress=progress,
     )
 
@@ -197,20 +213,17 @@ def find_issues(
         grayscale=ran("grayscale", grayscale),
         low_contrast=ran("low_contrast", low_contrast),
         truncated=ran("truncated", truncated),
+        vertically_flipped=ran("vertically_flipped", flipped),
         skipped=skipped,
     )
 
 
-def _sscd_model(method: str) -> Path:
-    """The model `method` runs, from the `immaculate-onnx` package."""
-    try:
-        import immaculate_onnx  # noqa: PLC0415 - only installed with the sscd extra
-    except ModuleNotFoundError:
-        raise ModuleNotFoundError(_missing_sscd_extra(method)) from None
-    return immaculate_onnx.MODELS[method]
+def _onnx_model(name: str, feature: str) -> Path:
+    """Resolve ONNX model `name`, downloading it from Hugging Face Hub on first use."""
+    return resolve_model(name, feature)
 
 
-def _onnxruntime_library(method: str) -> Path:
+def _onnxruntime_library(feature: str) -> Path:
     """The C library in the `onnxruntime` package, found without importing the package."""
     spec = importlib.util.find_spec("onnxruntime")
     for folder in (spec.submodule_search_locations or []) if spec else []:
@@ -223,11 +236,11 @@ def _onnxruntime_library(method: str) -> Path:
         )
         if libraries:
             return libraries[0]
-    raise ModuleNotFoundError(_missing_sscd_extra(method))
+    raise ModuleNotFoundError(_missing_onnx_extra(feature))
 
 
-def _missing_sscd_extra(method: str) -> str:
+def _missing_onnx_extra(feature: str) -> str:
     return (
-        f'method "{method}" needs the sscd extra, which is missing; install it with: '
-        'pip install "immaculate[sscd]"'
+        f"{feature} needs the onnx extra, which is missing; install it with: "
+        'pip install "immaculate[onnx]"'
     )

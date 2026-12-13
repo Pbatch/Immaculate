@@ -13,9 +13,9 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use super::multi_index::MultiIndex;
-use super::side_cache::SideCache;
 use super::{PerceptualHash, group_matching, group_with};
 use crate::images::DecodedImage;
+use crate::side_cache::SideCache;
 use image::RgbImage;
 
 /// Side length images are filtered and decimated to before the DCT.

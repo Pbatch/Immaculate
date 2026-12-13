@@ -14,11 +14,15 @@
 mod error;
 mod images;
 mod near;
+mod onnx;
 mod progress;
 mod properties;
+mod resize;
+mod side_cache;
 #[cfg(test)]
 mod test_util;
 mod truncation;
+mod vertical_flip;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -42,6 +46,7 @@ use crate::properties::{
     Blurry, Dark, Grayscale, Light, LowContrast, LowInformation, Measurement, OddAspectRatio,
     OddSize,
 };
+use crate::vertical_flip::VerticalFlip;
 
 /// The near-duplicate methods' names, as `find_issues` takes them.
 const METHODS: &[&str] = &["pdq", "phash", "sscd", "sscd_distilled"];
@@ -63,6 +68,8 @@ struct Checks {
     properties: properties::Settings,
     /// Whether to look for truncated files.
     truncated: bool,
+    /// The vertical-flip detector, if it runs.
+    vertical_flip: Option<VerticalFlip>,
 }
 
 /// What [`analyse_image`] finds about one image.
@@ -73,14 +80,18 @@ struct ImageResults<H> {
     properties: Measurement,
     /// Whether the file is truncated, if truncated files are looked for.
     truncated: bool,
+    /// Whether the image is vertically flipped, if vertical-flip detection runs.
+    vertically_flipped: bool,
 }
 
 /// Whether only dimension checks run (not exact/near duplicates, pixel checks, truncation,
-/// or a checkless corrupt-image scan), so only image headers need to be read.
+/// vertical-flip detection, or a checkless corrupt-image scan), so only image headers need to
+/// be read.
 const fn dimensions_only<P: PerceptualHash>(checks: &Checks) -> bool {
     !P::NEEDS_IMAGE
         && !checks.exact
         && !checks.truncated
+        && checks.vertical_flip.is_none()
         && !checks.properties.needs_pixels()
         && checks.properties.needs_dimensions()
 }
@@ -104,6 +115,7 @@ fn analyse_image<P: PerceptualHash>(
             perceptual,
             properties: checks.properties.measure_dimensions(width, height),
             truncated: false,
+            vertically_flipped: false,
         }));
     }
     let Ok(bytes) = fs::read(path) else {
@@ -123,11 +135,25 @@ fn analyse_image<P: PerceptualHash>(
     let perceptual = method
         .hash(&image)
         .map_err(|err| DedupError::Hash(path.to_owned(), err.to_string()))?;
-    Ok(perceptual.map(|perceptual| ImageResults {
+    let Some(perceptual) = perceptual else {
+        return Ok(None);
+    };
+    let vertically_flipped = checks
+        .vertical_flip
+        .as_ref()
+        .map(|detector| {
+            detector
+                .is_flipped(&image)
+                .map_err(|err| DedupError::Hash(path.to_owned(), err.to_string()))
+        })
+        .transpose()?
+        .unwrap_or(false);
+    Ok(Some(ImageResults {
         pixels: checks.exact.then(|| pixel_hash(image.image())),
         perceptual,
         properties: checks.properties.measure(&image),
         truncated,
+        vertically_flipped,
     }))
 }
 
@@ -170,39 +196,29 @@ struct Issues {
     grayscale: Vec<PathBuf>,
     low_contrast: Vec<PathBuf>,
     truncated: Vec<PathBuf>,
+    vertically_flipped: Vec<PathBuf>,
 }
 
-/// The issues tuple `find_issues` returns, in `immaculate.Issues`' field order.
-type IssuesTuple = (
-    PathSets,
-    PathSets,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-    Vec<PathBuf>,
-);
-
-impl From<Issues> for IssuesTuple {
-    fn from(issues: Issues) -> Self {
-        (
-            issues.exact,
-            issues.near,
-            issues.skipped,
-            issues.dark,
-            issues.light,
-            issues.blurry,
-            issues.low_information,
-            issues.odd_aspect_ratio,
-            issues.odd_size,
-            issues.grayscale,
-            issues.low_contrast,
-            issues.truncated,
+impl Issues {
+    /// Converts `self` into a Python tuple in `immaculate.Issues`' field order.
+    fn into_py_tuple(self, py: Python<'_>) -> PyResult<Bound<'_, PyTuple>> {
+        PyTuple::new(
+            py,
+            [
+                self.exact.into_pyobject(py)?.into_any(),
+                self.near.into_pyobject(py)?.into_any(),
+                self.skipped.into_pyobject(py)?.into_any(),
+                self.dark.into_pyobject(py)?.into_any(),
+                self.light.into_pyobject(py)?.into_any(),
+                self.blurry.into_pyobject(py)?.into_any(),
+                self.low_information.into_pyobject(py)?.into_any(),
+                self.odd_aspect_ratio.into_pyobject(py)?.into_any(),
+                self.odd_size.into_pyobject(py)?.into_any(),
+                self.grayscale.into_pyobject(py)?.into_any(),
+                self.low_contrast.into_pyobject(py)?.into_any(),
+                self.truncated.into_pyobject(py)?.into_any(),
+                self.vertically_flipped.into_pyobject(py)?.into_any(),
+            ],
         )
     }
 }
@@ -272,10 +288,10 @@ fn find_image_issues<P: PerceptualHash>(
             })
             .collect()
     };
-    let flagged = |flag: fn(&Measurement) -> bool| -> Vec<PathBuf> {
+    let flagged = |flag: fn(&ImageResults<P::Hash>) -> bool| -> Vec<PathBuf> {
         loaded
             .iter()
-            .filter(|(_, results)| flag(&results.properties))
+            .filter(|(_, results)| flag(results))
             .map(|&(index, _)| images[index].clone())
             .collect()
     };
@@ -301,19 +317,16 @@ fn find_image_issues<P: PerceptualHash>(
         exact: to_paths(exact),
         near: to_paths(near),
         skipped,
-        dark: flagged(|measurement| measurement.dark),
-        light: flagged(|measurement| measurement.light),
-        blurry: flagged(|measurement| measurement.blurry),
-        low_information: flagged(|measurement| measurement.low_information),
-        odd_aspect_ratio: flagged(|measurement| measurement.odd_aspect_ratio),
+        dark: flagged(|r| r.properties.dark),
+        light: flagged(|r| r.properties.light),
+        blurry: flagged(|r| r.properties.blurry),
+        low_information: flagged(|r| r.properties.low_information),
+        odd_aspect_ratio: flagged(|r| r.properties.odd_aspect_ratio),
         odd_size,
-        grayscale: flagged(|measurement| measurement.grayscale),
-        low_contrast: flagged(|measurement| measurement.low_contrast),
-        truncated: loaded
-            .iter()
-            .filter(|(_, results)| results.truncated)
-            .map(|&(index, _)| images[index].clone())
-            .collect(),
+        grayscale: flagged(|r| r.properties.grayscale),
+        low_contrast: flagged(|r| r.properties.low_contrast),
+        truncated: flagged(|r| r.truncated),
+        vertically_flipped: flagged(|r| r.vertically_flipped),
     })
 }
 
@@ -346,6 +359,8 @@ fn find_image_issues<P: PerceptualHash>(
     grayscale = None,
     low_contrast = None,
     truncated = false,
+    vertically_flipped = None,
+    vertical_flip_model = None,
     progress = None,
 ))]
 #[expect(
@@ -356,9 +371,9 @@ fn find_image_issues<P: PerceptualHash>(
     clippy::too_many_arguments,
     reason = "one keyword argument per check, as Python passes them"
 )]
-fn find_issues(
-    py: Python<'_>,
-    input_dir: Bound<'_, PyAny>,
+fn find_issues<'py>(
+    py: Python<'py>,
+    input_dir: Bound<'py, PyAny>,
     exact: bool,
     near: Option<&str>,
     model: Option<PathBuf>,
@@ -372,15 +387,18 @@ fn find_issues(
     grayscale: Option<Grayscale>,
     low_contrast: Option<LowContrast>,
     truncated: bool,
-    progress: Option<Bound<'_, PyAny>>,
-) -> PyResult<IssuesTuple> {
+    vertically_flipped: Option<vertical_flip::Settings>,
+    vertical_flip_model: Option<PathBuf>,
+    progress: Option<Bound<'py, PyAny>>,
+) -> PyResult<Bound<'py, PyTuple>> {
     let images = Images::extract(&input_dir)?;
-    let method = match (near, model, onnxruntime) {
-        (None, None, None) => NearMethod::None,
-        (Some("phash"), None, None) => NearMethod::PHash,
-        (Some("pdq"), None, None) => NearMethod::Pdq,
+    let threads = rayon::current_num_threads();
+    let method = match (near, model, onnxruntime.as_deref()) {
+        (None, None, _) => NearMethod::None,
+        (Some("phash"), None, _) => NearMethod::PHash,
+        (Some("pdq"), None, _) => NearMethod::Pdq,
         (Some("sscd" | "sscd_distilled"), Some(model), Some(onnxruntime)) => NearMethod::Sscd(
-            py.detach(|| Sscd::new(&onnxruntime, &model, rayon::current_num_threads()))
+            py.detach(|| Sscd::new(onnxruntime, &model, threads))
                 .map_err(|err| {
                     PyRuntimeError::new_err(format!(
                         "Couldn't load SSCD model {}: {err}",
@@ -398,9 +416,9 @@ fn find_issues(
                 "method {name:?} needs ONNX Runtime's library path"
             )));
         }
-        (None | Some("phash" | "pdq"), _, _) => {
+        (None | Some("phash" | "pdq"), Some(_), _) => {
             return Err(PyValueError::new_err(
-                "model and onnxruntime are only used by methods \"sscd\" and \"sscd_distilled\"",
+                "model is only used by methods \"sscd\" and \"sscd_distilled\"",
             ));
         }
         (Some(name), _, _) => {
@@ -409,6 +427,38 @@ fn find_issues(
             )));
         }
     };
+    let vertical_flip = match (vertically_flipped, vertical_flip_model, onnxruntime.as_deref()) {
+        (None, None, _) => None,
+        (Some(settings), Some(model), Some(onnxruntime)) => Some(
+            py.detach(|| VerticalFlip::new(onnxruntime, &model, settings.confidence, threads))
+                .map_err(|err| {
+                    PyRuntimeError::new_err(format!(
+                        "Couldn't load vertical flip model {}: {err}",
+                        model.to_string_lossy()
+                    ))
+                })?,
+        ),
+        (Some(_), None, _) => {
+            return Err(PyValueError::new_err(
+                "vertically_flipped needs a model path",
+            ));
+        }
+        (Some(_), _, None) => {
+            return Err(PyValueError::new_err(
+                "vertically_flipped needs ONNX Runtime's library path",
+            ));
+        }
+        (None, Some(_), _) => {
+            return Err(PyValueError::new_err(
+                "vertical_flip_model is only used by vertically_flipped",
+            ));
+        }
+    };
+    if !matches!(method, NearMethod::Sscd(_)) && vertical_flip.is_none() && onnxruntime.is_some() {
+        return Err(PyValueError::new_err(
+            "onnxruntime is only used by ONNX-backed checks",
+        ));
+    }
     let checks = Checks {
         exact,
         properties: properties::Settings {
@@ -422,6 +472,7 @@ fn find_issues(
             low_contrast,
         },
         truncated,
+        vertical_flip,
     };
     let issues = run_with_progress(py, progress.as_ref(), |progress| match &method {
         NearMethod::None => find_image_issues(images, &NoHash, &checks, progress),
@@ -429,7 +480,7 @@ fn find_issues(
         NearMethod::Pdq => find_image_issues(images, &Pdq::default(), &checks, progress),
         NearMethod::Sscd(sscd) => find_image_issues(images, sscd, &checks, progress),
     })?;
-    Ok(issues.into())
+    issues.into_py_tuple(py)
 }
 
 /// Compute an image's 64-bit pHash, or `None` if it can't be decoded.
@@ -464,6 +515,8 @@ fn core_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("METHODS", PyTuple::new(m.py(), METHODS)?)?;
     m.add("PDQ_THRESHOLD", pdq::DEFAULT_THRESHOLD)?;
     m.add("SSCD_THRESHOLD", sscd::DEFAULT_THRESHOLD)?;
+    m.add("VERTICAL_FLIP_CONFIDENCE", vertical_flip::DEFAULT_CONFIDENCE)?;
+    m.add("VERTICAL_FLIP_SIZE", vertical_flip::INPUT_SIZE)?;
     m.add_function(wrap_pyfunction!(find_issues, m)?)?;
     m.add_function(wrap_pyfunction!(py_perceptual_hash, m)?)?;
     m.add_function(wrap_pyfunction!(py_pdq_hash, m)?)

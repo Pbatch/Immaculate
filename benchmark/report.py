@@ -33,10 +33,17 @@ DUPLICATE_FIELDS = [
     "recall",
 ]
 """The CSV columns of the duplicates check."""
-IMAGE_FIELDS = [*TIMING_FIELDS, "images"]
+IMAGE_FIELDS = [
+    *TIMING_FIELDS,
+    "images",
+    "labelled_images",
+    "correct_images",
+    "precision",
+    "recall",
+]
+"""The CSV columns of every other check, which finds single images."""
 TOGETHER_FIELDS = [*TIMING_FIELDS, "checks", "images_flagged"]
 """The CSV columns of several checks run together."""
-"""The CSV columns of every other check, which finds single images."""
 
 
 class Result(NamedTuple):
@@ -311,19 +318,60 @@ def report_duplicates(
     return rows
 
 
-def report_images(title: str, check: str, results: dict[str, Result]) -> list[dict[str, Any]]:
-    """Compare the images the libraries found, and print them as a table, returning their CSV
-    rows."""
+def score_images(truth: Images, found: Images) -> Score:
+    correct = len(found & truth)
+    recall = correct / len(truth) if truth else 0.0
+    precision = correct / len(found) if found else None
+    return Score(len(found), correct, precision, recall)
+
+
+def compare_image_ground_truth(truth: Images, scores: dict[str, Score]) -> None:
+    """Log each library's score against the labelled images."""
+    logger.info(f"Against ground truth: {len(truth)} labelled images")
+    width = max(len(name) for name in scores) + 1
+    for name, (counted, correct, precision, recall) in scores.items():
+        shown = "n/a" if precision is None else f"{precision:.1%}"
+        logger.info(
+            f"  {name + ':':<{width}} {counted} images, {correct} correct, "
+            f"precision {shown}, recall {recall:.1%}"
+        )
+
+
+def report_images(
+    title: str, check: str, results: dict[str, Result], truth: Images | None = None
+) -> list[dict[str, Any]]:
+    """Compare the images the libraries found, score them against `truth` if there is one,
+    and print them as a table, returning their CSV rows."""
     named = {result.name: result.images or set() for result in results.values()}
     for (a, a_images), (b, b_images) in combinations(named.items(), 2):
         compare_images(check, a, a_images, b, b_images)
+    scores: dict[str, Score] = {}
     columns: dict[str, Callable[[Result], str]] = {
         "Images found": lambda result: f"{len(result.images or ()):,}"
     }
-    print_table(title, list(results.values()), columns, {})
-    return [
-        timing_row(result) | {"images": len(result.images or ())} for result in results.values()
-    ]
+    best: dict[str, Callable[[Result], float]] = {}
+    if truth is not None:
+        scores = {name: score_images(truth, images) for name, images in named.items()}
+        compare_image_ground_truth(truth, scores)
+        columns["Precision"] = lambda result: (
+            "n/a" if (p := scores[result.name].precision) is None else percent(p)
+        )
+        columns["Recall"] = lambda result: percent(scores[result.name].recall)
+        best["Recall"] = lambda result: scores[result.name].recall
+    print_table(title, list(results.values()), columns, best)
+    rows = []
+    for result in results.values():
+        row = timing_row(result) | {"images": len(result.images or ())}
+        if truth is not None:
+            precision = scores[result.name].precision
+            row |= {
+                "labelled_images": len(truth),
+                "correct_images": scores[result.name].correct,
+                "precision": "" if precision is None else f"{precision:.4f}",
+                "recall": f"{scores[result.name].recall:.4f}",
+            }
+        rows.append(row)
+    return rows
 
 
 def report_together(

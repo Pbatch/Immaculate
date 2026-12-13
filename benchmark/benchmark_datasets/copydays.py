@@ -1,6 +1,14 @@
 from pathlib import Path
 
-from benchmark_datasets.base_dataset import Dataset, GroundTruth, extract, fetch, group_pairs
+from benchmark_datasets.base_dataset import (
+    Dataset,
+    GroundTruth,
+    extract,
+    fetch,
+    group_pairs,
+    link_or_copy,
+)
+from PIL import Image, ImageOps
 
 
 class Copydays(Dataset):
@@ -27,3 +35,24 @@ class Copydays(Dataset):
 
     def ground_truth(self, images_dir: Path) -> GroundTruth:
         return GroundTruth(group_pairs(images_dir.iterdir(), lambda path: path.stem[:4]))
+
+
+class CopydaysFlipped(Dataset):
+    """The 157 original INRIA Copydays holiday photos, each upright and vertically flipped
+    (314 images, 157 flipped)."""
+
+    key = "copydays-flipped"
+    name = "INRIA Copydays (upright + vertically flipped)"
+
+    def build(self, images_dir: Path, data_dir: Path) -> None:
+        source_dir = Copydays().prepare(data_dir)
+        for source in sorted(source_dir.glob("*00.jpg")):
+            link_or_copy(source, images_dir / f"{source.stem}_upright.jpg")
+            with Image.open(source) as opened:
+                flipped = ImageOps.flip(ImageOps.exif_transpose(opened).convert("RGB"))
+                flipped.save(images_dir / f"{source.stem}_vflip.jpg", quality=95)
+
+    def image_ground_truth(self, images_dir: Path, check: str) -> set[Path] | None:
+        if check != "vertically_flipped":
+            return None
+        return {path.resolve() for path in images_dir.glob("*_vflip.jpg")}

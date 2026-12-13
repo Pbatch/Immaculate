@@ -8,7 +8,7 @@ use std::sync::LazyLock;
 use image::RgbImage;
 
 use super::PerceptualHash;
-use super::side_cache::SideCache;
+use crate::side_cache::SideCache;
 use crate::group_by_key;
 use crate::images::DecodedImage;
 
