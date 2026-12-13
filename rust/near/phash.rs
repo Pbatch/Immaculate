@@ -8,9 +8,9 @@ use std::sync::LazyLock;
 use image::RgbImage;
 
 use super::PerceptualHash;
-use crate::side_cache::SideCache;
 use crate::group_by_key;
 use crate::images::DecodedImage;
+use crate::side_cache::SideCache;
 
 /// Side length of the DCT block, giving `HASH_SIZE²` bits.
 const HASH_SIZE: usize = 8;

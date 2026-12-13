@@ -100,17 +100,15 @@ impl Settings {
         measurement
     }
 
-    /// Runs the checks of one image on its own. `image` must not be empty.
-    pub fn measure(&self, decoded: &DecodedImage) -> Measurement {
+    /// Single-check fast paths that can stop early without scanning the whole image or building
+    /// histograms and thumbnails. Returns whether a fast path handled all enabled pixel checks.
+    fn measure_single_pixel_check(
+        &self,
+        decoded: &DecodedImage,
+        measurement: &mut Measurement,
+    ) -> bool {
         let image = decoded.image();
         let (width, height) = (image.width(), image.height());
-        let mut measurement = self.measure_dimensions(width, height);
-        if !self.needs_pixels() {
-            return measurement;
-        }
-
-        // Single-check fast paths that can stop early without scanning the whole image or
-        // building histograms and thumbnails.
         if let Some(gray) = self.grayscale
             && self.dark.is_none()
             && self.light.is_none()
@@ -118,9 +116,9 @@ impl Settings {
             && self.low_information.is_none()
             && self.low_contrast.is_none()
         {
-            measurement.grayscale =
-                !image.color().has_color() || is_grayscale_rgb(decoded.rgb().as_raw(), gray.tolerance);
-            return measurement;
+            measurement.grayscale = !image.color().has_color()
+                || is_grayscale_rgb(decoded.rgb().as_raw(), gray.tolerance);
+            return true;
         }
         if let Some(dark) = self.dark
             && self.light.is_none()
@@ -130,11 +128,23 @@ impl Settings {
             && self.low_contrast.is_none()
         {
             measurement.dark = if image.color().has_color() {
-                is_dark::<3>(decoded.rgb().as_raw(), width, height, dark.brightness, dark.fraction)
+                is_dark::<3>(
+                    decoded.rgb().as_raw(),
+                    width,
+                    height,
+                    dark.brightness,
+                    dark.fraction,
+                )
             } else {
-                is_dark::<1>(luma8(image).as_raw(), width, height, dark.brightness, dark.fraction)
+                is_dark::<1>(
+                    luma8(image).as_raw(),
+                    width,
+                    height,
+                    dark.brightness,
+                    dark.fraction,
+                )
             };
-            return measurement;
+            return true;
         }
         if let Some(light) = self.light
             && self.dark.is_none()
@@ -160,6 +170,17 @@ impl Settings {
                     light.fraction,
                 )
             };
+            return true;
+        }
+        false
+    }
+
+    /// Runs the checks of one image on its own. `image` must not be empty.
+    pub fn measure(&self, decoded: &DecodedImage) -> Measurement {
+        let image = decoded.image();
+        let (width, height) = (image.width(), image.height());
+        let mut measurement = self.measure_dimensions(width, height);
+        if !self.needs_pixels() || self.measure_single_pixel_check(decoded, &mut measurement) {
             return measurement;
         }
 
@@ -331,7 +352,11 @@ mod tests {
         let images = [
             rgb(64, 48, |_, _| [0, 0, 0]),
             rgb(64, 48, |_, _| [255, 255, 255]),
-            rgb(64, 48, |x, _| if x == 0 { [255, 255, 255] } else { [0, 0, 0] }),
+            rgb(
+                64,
+                48,
+                |x, _| if x == 0 { [255, 255, 255] } else { [0, 0, 0] },
+            ),
             rgb(64, 48, |_, _| [100, 102, 101]),
             rgb(64, 48, |_, _| [100, 103, 101]),
             DecodedImage::new(DynamicImage::ImageLuma8(GrayImage::from_pixel(

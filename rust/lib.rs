@@ -427,7 +427,11 @@ fn find_issues<'py>(
             )));
         }
     };
-    let vertical_flip = match (vertically_flipped, vertical_flip_model, onnxruntime.as_deref()) {
+    let vertical_flip = match (
+        vertically_flipped,
+        vertical_flip_model,
+        onnxruntime.as_deref(),
+    ) {
         (None, None, _) => None,
         (Some(settings), Some(model), Some(onnxruntime)) => Some(
             py.detach(|| VerticalFlip::new(onnxruntime, &model, settings.confidence, threads))
@@ -515,7 +519,10 @@ fn core_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add("METHODS", PyTuple::new(m.py(), METHODS)?)?;
     m.add("PDQ_THRESHOLD", pdq::DEFAULT_THRESHOLD)?;
     m.add("SSCD_THRESHOLD", sscd::DEFAULT_THRESHOLD)?;
-    m.add("VERTICAL_FLIP_CONFIDENCE", vertical_flip::DEFAULT_CONFIDENCE)?;
+    m.add(
+        "VERTICAL_FLIP_CONFIDENCE",
+        vertical_flip::DEFAULT_CONFIDENCE,
+    )?;
     m.add("VERTICAL_FLIP_SIZE", vertical_flip::INPUT_SIZE)?;
     m.add_function(wrap_pyfunction!(find_issues, m)?)?;
     m.add_function(wrap_pyfunction!(py_perceptual_hash, m)?)?;

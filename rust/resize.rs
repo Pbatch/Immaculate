@@ -93,57 +93,56 @@ pub fn resize_exact(image: &RgbImage, new_width: u32, new_height: u32) -> Option
     let (out_width, out_height) = (new_width as usize, new_height as usize);
     let half = 1_i32 << (RESIZE_PRECISION_BITS - 1);
 
-    let out = RESIZE_SCRATCH.with_borrow_mut(|scratch| {
-        let x_kernels: Rc<[TriangleKernel]> = scratch
-            .kernels
-            .get((width, new_width), || triangle_kernels(width, new_width));
-        let y_kernels: Rc<[TriangleKernel]> = scratch
-            .kernels
-            .get((height, new_height), || triangle_kernels(height, new_height));
+    let out =
+        RESIZE_SCRATCH.with_borrow_mut(|scratch| {
+            let x_kernels: Rc<[TriangleKernel]> = scratch
+                .kernels
+                .get((width, new_width), || triangle_kernels(width, new_width));
+            let y_kernels: Rc<[TriangleKernel]> = scratch.kernels.get((height, new_height), || {
+                triangle_kernels(height, new_height)
+            });
 
-        let horiz_len = in_height.checked_mul(out_width)?.checked_mul(3)?;
-        let out_len = out_height.checked_mul(out_width)?.checked_mul(3)?;
-        scratch.horizontal.resize(horiz_len, 0);
-        scratch.acc.resize(out_width * 3, 0);
+            let horiz_len = in_height.checked_mul(out_width)?.checked_mul(3)?;
+            let out_len = out_height.checked_mul(out_width)?.checked_mul(3)?;
+            scratch.horizontal.resize(horiz_len, 0);
+            scratch.acc.resize(out_width * 3, 0);
 
-        let raw = image.as_raw();
-        for (in_row, out_row) in raw
-            .chunks_exact(in_width * 3)
-            .zip(scratch.horizontal.chunks_exact_mut(out_width * 3))
-        {
-            let in_pixels = in_row.as_chunks::<3>().0;
-            let out_pixels = out_row.as_chunks_mut::<3>().0;
-            for (dst, kernel) in out_pixels.iter_mut().zip(x_kernels.iter()) {
-                let (mut r, mut g, mut b) = (half, half, half);
-                for (&weight, pixel) in kernel.weights.iter().zip(&in_pixels[kernel.start..]) {
-                    r += i32::from(pixel[0]) * weight;
-                    g += i32::from(pixel[1]) * weight;
-                    b += i32::from(pixel[2]) * weight;
-                }
-                dst[0] = round_resize_u8(r);
-                dst[1] = round_resize_u8(g);
-                dst[2] = round_resize_u8(b);
-            }
-        }
-
-        let mut out = vec![0_u8; out_len];
-        for (out_row, kernel) in out.chunks_exact_mut(out_width * 3).zip(y_kernels.iter()) {
-            scratch.acc.fill(half);
-            for (&weight, src_row) in kernel
-                .weights
-                .iter()
-                .zip(scratch.horizontal[kernel.start * out_width * 3..].chunks_exact(out_width * 3))
+            let raw = image.as_raw();
+            for (in_row, out_row) in raw
+                .chunks_exact(in_width * 3)
+                .zip(scratch.horizontal.chunks_exact_mut(out_width * 3))
             {
-                for (acc, &src) in scratch.acc.iter_mut().zip(src_row) {
-                    *acc += i32::from(src) * weight;
+                let in_pixels = in_row.as_chunks::<3>().0;
+                let out_pixels = out_row.as_chunks_mut::<3>().0;
+                for (dst, kernel) in out_pixels.iter_mut().zip(x_kernels.iter()) {
+                    let (mut r, mut g, mut b) = (half, half, half);
+                    for (&weight, pixel) in kernel.weights.iter().zip(&in_pixels[kernel.start..]) {
+                        r += i32::from(pixel[0]) * weight;
+                        g += i32::from(pixel[1]) * weight;
+                        b += i32::from(pixel[2]) * weight;
+                    }
+                    dst[0] = round_resize_u8(r);
+                    dst[1] = round_resize_u8(g);
+                    dst[2] = round_resize_u8(b);
                 }
             }
-            for (dst, &acc) in out_row.iter_mut().zip(&scratch.acc) {
-                *dst = round_resize_u8(acc);
+
+            let mut out = vec![0_u8; out_len];
+            for (out_row, kernel) in out.chunks_exact_mut(out_width * 3).zip(y_kernels.iter()) {
+                scratch.acc.fill(half);
+                for (&weight, src_row) in kernel.weights.iter().zip(
+                    scratch.horizontal[kernel.start * out_width * 3..].chunks_exact(out_width * 3),
+                ) {
+                    for (acc, &src) in scratch.acc.iter_mut().zip(src_row) {
+                        *acc += i32::from(src) * weight;
+                    }
+                }
+                for (dst, &acc) in out_row.iter_mut().zip(&scratch.acc) {
+                    *dst = round_resize_u8(acc);
+                }
             }
-        }
-        Some(out)
-    })?;
+            Some(out)
+        })?;
 
     RgbImage::from_raw(new_width, new_height, out)
 }

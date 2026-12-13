@@ -69,7 +69,8 @@ impl Moments {
             clippy::cast_precision_loss,
             reason = "thumbnail pixel counts and sums are far below 2^53"
         )]
-        let (count, sum, sum_squares) = (self.count as f64, self.sum as f64, self.sum_squares as f64);
+        let (count, sum, sum_squares) =
+            (self.count as f64, self.sum as f64, self.sum_squares as f64);
         let mean = sum / count;
         mean.mul_add(-mean, sum_squares / count).max(0.0).sqrt()
     }

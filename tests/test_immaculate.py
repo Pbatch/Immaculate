@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import NamedTuple, get_args
 
 import pytest
-from immaculate_onnx import SSCD_DISTILLED_MODEL, SSCD_MODEL
+from immaculate_onnx import SSCD_DISTILLED_MODEL, SSCD_MODEL, VERTICAL_FLIP_MODEL
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import immaculate
@@ -280,6 +280,7 @@ def test_sscd_matches_crops(tmp_path: Path) -> None:
 def test_sscd_models_are_packaged() -> None:
     assert SSCD_MODEL.is_file()
     assert SSCD_DISTILLED_MODEL.is_file()
+    assert VERTICAL_FLIP_MODEL.is_file()
     assert (SSCD_MODEL.parent / "SSCD_LICENSE").is_file()
 
 
@@ -1040,3 +1041,15 @@ def test_vertically_flipped_missing_dependencies_and_validation(
             vertical_flip_model=bad_model,
             onnxruntime=_onnxruntime_library("vertical_flip"),
         )
+
+
+def test_vertically_flipped_real_model_on_example_photo(tmp_path: Path) -> None:
+    example = Path(__file__).resolve().parent.parent / "examples" / "photos" / "blue_tit.jpg"
+    image = Image.open(example).convert("RGB")
+    upright = save(image, tmp_path / "upright.jpg", quality=92)
+    flipped = save(ImageOps.flip(image), tmp_path / "flipped.jpg", quality=92)
+
+    issues = find_issues(tmp_path, [VerticallyFlipped()])
+
+    assert issues.vertically_flipped == [flipped]
+    assert upright not in issues.vertically_flipped

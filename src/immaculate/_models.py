@@ -49,14 +49,14 @@ MODELS: dict[str, ModelSpec] = {
     "sscd": ModelSpec(
         repo_id="PBatch23888/immaculate-duplication",
         filename="sscd.onnx",
-        revision="a33d00a0112ef19baa141917bc65da280e4388c1",
-        sha256="407a3d1f21f4bd49ef389ab64840fc3c140dcfd68a63e634ddd7319638608402",
+        revision="8344f5a5aef42850d279df6adcacbbac131f31b5",
+        sha256="95a0077bc1f0111e895b91d5297287ae3eac2b0b7419ce54140844fee3397317",
     ),
     "sscd_distilled": ModelSpec(
         repo_id="PBatch23888/immaculate-duplication",
         filename="sscd_distilled.onnx",
-        revision="a33d00a0112ef19baa141917bc65da280e4388c1",
-        sha256="8d038e965dcd9e49d9badb21f268a10584515876a9ec30870217ecdec6387e65",
+        revision="8344f5a5aef42850d279df6adcacbbac131f31b5",
+        sha256="71f038e1986e0551d69e3ef49a39f5c0b68070ab1d73a1824eaff3657daedfde",
     ),
     "vertical_flip": ModelSpec(
         repo_id="PBatch23888/immaculate-orientation",

@@ -64,7 +64,11 @@ impl DerefMut for SessionLease<'_> {
 impl Drop for SessionLease<'_> {
     fn drop(&mut self) {
         if let Some(session) = self.session.take() {
-            let mut state = self.pool.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut state = self
+                .pool
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             state.idle.push(session);
             drop(state);
             self.pool.available.notify_one();

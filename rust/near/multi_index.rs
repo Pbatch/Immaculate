@@ -92,7 +92,10 @@ impl MultiIndex {
             for &mask in &self.masks {
                 let probe = value ^ usize::from(mask);
                 let bucket = &positions[starts[probe] as usize..starts[probe + 1] as usize];
-                if bucket.last().is_none_or(|&position| (position as usize) < first) {
+                if bucket
+                    .last()
+                    .is_none_or(|&position| (position as usize) < first)
+                {
                     continue;
                 }
                 let later = bucket.partition_point(|&position| (position as usize) < first);

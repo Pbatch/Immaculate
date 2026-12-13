@@ -143,3 +143,17 @@ Finds images whose files end early, such as interrupted downloads: those whose f
 No settings.
 
 Truncated JPEGs still decode, with whatever is missing filled in gray, so they are checked like other images too. Truncated files in other formats usually fail to decode, so they are skipped instead.
+
+## Vertically flipped
+
+`VerticallyFlipped`, or `vertically_flipped` on the command line
+
+Finds upside-down (vertically flipped) images: those whose predicted vertical-flip probability from a distilled MobileNetV4 Conv-S ONNX classifier (run on the image resized to 128×128) is at least `confidence`.
+
+| Setting | Default | Range | Raise it to flag |
+|---|---|---|---|
+| `confidence` | 0.9 | 0 to 1 | Fewer images: the model must be more certain an image is upside down |
+
+This check is opt-in (not run by default unless listed in `issues` / `--issues`) and needs the `onnx` extra: `pip install "immaculate[onnx]"`.
+
+It checks the raw decoded pixels without applying EXIF orientation tags, matching how most ML dataloaders read image files. Top-down and orientation-invariant imagery (such as satellite or overhead views) is trained as negative in both orientations so it is not flagged.
