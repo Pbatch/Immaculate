@@ -61,8 +61,8 @@ MODELS: dict[str, ModelSpec] = {
     "orientation": ModelSpec(
         repo_id="PBatch23888/immaculate-orientation",
         filename="orientation.onnx",
-        revision=None,
-        sha256=None,
+        revision="28cc0ac404056ba3fa1e49a2b5b33a9234bb21fc",
+        sha256="e892709a58f707fdb090be19d9eaff7521abf6f6f14623c37d887408f9932ea9",
     ),
 }
 """Registry of ONNX models, keyed by check/method name."""

@@ -290,7 +290,7 @@ wheels = [
 
 [[package]]
 name = "immaculate"
-version = "0.4.0"
+version = "0.5.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -353,7 +353,7 @@ docs = [
 
 [[package]]
 name = "immaculate-onnx"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "immaculate-onnx" }
 
 [[package]]

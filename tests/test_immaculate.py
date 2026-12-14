@@ -166,7 +166,7 @@ def test_hashes_are_unchanged(tmp_path: Path, name: str, phash: int, pdq: str) -
 
 
 def test_version() -> None:
-    assert immaculate.__version__ == "0.4.0"
+    assert immaculate.__version__ == "0.5.0"
 
 
 def test_exact_duplicates_match_on_pixels_not_file_bytes(tmp_path: Path) -> None:
@@ -1012,20 +1012,11 @@ def test_misoriented_missing_dependencies_and_validation(
         find_issues(tmp_path, [Misoriented()])
 
     monkeypatch.undo()
-    monkeypatch.setitem(sys.modules, "immaculate_onnx", None)
-    monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(tmp_path / "empty_cache"))
-    monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
+    monkeypatch.setenv("IMMACULATE_MODEL_DIR", str(tmp_path / "empty_models"))
     with pytest.raises(FileNotFoundError, match="misoriented"):
         find_issues(tmp_path, [Misoriented()])
 
     monkeypatch.undo()
-    import immaculate_onnx  # noqa: PLC0415
-
-    monkeypatch.setitem(immaculate_onnx.MODELS, "orientation", tmp_path / "missing.onnx")
-    monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(tmp_path / "empty_cache"))
-    monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
-    with pytest.raises(FileNotFoundError, match="misoriented"):
-        find_issues(tmp_path, [Misoriented()])
 
     with pytest.raises(ValueError, match="needs a model"):
         _core.find_issues(
