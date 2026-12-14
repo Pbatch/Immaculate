@@ -42,7 +42,7 @@ Finds sets of near-duplicate images. When exact duplicates are found too, near-d
 | `"sscd"` | Embeddings from Meta's SSCD copy detection model with cosine similarity of at least 0.75 | Heavier edits than hashes, such as crops and overlays, but much slower |
 | `"sscd_distilled"` | As `"sscd"`, but with a small MobileNetV4 model trained to reproduce SSCD's embeddings | As `"sscd"`, about 4x faster, at some cost in recall |
 
-With `"pdq"`, `"sscd"` and `"sscd_distilled"`, matches chain: if A matches B and B matches C, all three are one set. The SSCD methods need the `sscd` extra, which installs ONNX Runtime and the models: `pip install "immaculate[sscd]"`.
+With `"pdq"`, `"sscd"` and `"sscd_distilled"`, matches chain: if A matches B and B matches C, all three are one set. The SSCD methods need the `onnx` extra, which installs ONNX Runtime and the models: `pip install "immaculate[onnx]"`.
 
 The thresholds aren't settings. See the [benchmarks](benchmarks.md) for how the methods compare.
 
@@ -54,8 +54,8 @@ Finds images where fewer than `fraction` of the pixels are at least `brightness`
 
 | Setting | Default | Range | Raise it to flag |
 |---|---|---|---|
-| `brightness` | 0.32 | 0 to 1 | More images: a pixel must be brighter to count as bright |
-| `fraction` | 0.01 | 0 to 1 | More images: more of the pixels must be bright |
+| `brightness` | 0.32 | 0 to 1 | More images |
+| `fraction` | 0.01 | 0 to 1 | More images |
 
 ## Light
 
@@ -65,8 +65,8 @@ Finds images where fewer than `fraction` of the pixels are at most `brightness` 
 
 | Setting | Default | Range | Raise it to flag |
 |---|---|---|---|
-| `brightness` | 0.95 | 0 to 1 | Fewer images: more pixels count as not light |
-| `fraction` | 0.05 | 0 to 1 | More images: more of the pixels must be not light |
+| `brightness` | 0.95 | 0 to 1 | Fewer images |
+| `fraction` | 0.05 | 0 to 1 | More images |
 
 ## Blurry
 
@@ -120,7 +120,7 @@ Finds images stored as grayscale, or whose pixels' red, green and blue values al
 
 | Setting | Default | Range | Raise it to flag |
 |---|---|---|---|
-| `tolerance` | 2 | Whole numbers from 0 to 255 | More images: color files with slightly tinted pixels count as gray |
+| `tolerance` | 2 | Whole numbers from 0 to 255 | More images |
 
 ## Low contrast
 
@@ -143,3 +143,19 @@ Finds images whose files end early, such as interrupted downloads: those whose f
 No settings.
 
 Truncated JPEGs still decode, with whatever is missing filled in gray, so they are checked like other images too. Truncated files in other formats usually fail to decode, so they are skipped instead.
+
+## Misoriented
+
+`Misoriented`, or `misoriented` on the command line
+
+Finds misoriented (rotated 90°, 180°, or 270°) images: those whose highest non-upright orientation probability from a distilled 4-way MobileNetV4 Conv-S ONNX classifier (run on the image resized to 192×192) is at least `confidence`.
+
+`Issues.misoriented` maps each flagged path to its predicted clockwise rotation (`90`, `180`, or `270`), which is also the counter-clockwise angle to pass to Pillow's `Image.rotate(angle, expand=True)` to make it upright.
+
+| Setting | Default | Range | Raise it to flag |
+|---|---|---|---|
+| `confidence` | 0.9 | 0 to 1 | Fewer images |
+
+This check is opt-in (not run by default unless listed in `issues` / `--issues`) and needs the `onnx` extra: `pip install "immaculate[onnx]"`.
+
+It checks the raw decoded pixels without applying EXIF orientation tags, matching how most ML dataloaders read image files. Top-down and orientation-invariant imagery (such as satellite or overhead views) is trained with uniform targets across all four orientations so it is not flagged.

@@ -56,6 +56,7 @@ Blurry: 1 image
 | `Grayscale` | `grayscale` | Grayscale images, including color files whose pixels are all gray | `tolerance` (2) |
 | `LowContrast` | `low_contrast` | Washed-out, foggy or otherwise flat-looking images | `contrast` (0.05) |
 | `Truncated` | `truncated` | Images whose files end early, such as interrupted downloads, which often still decode with a gray patch | |
+| `Misoriented` *(opt-in)* | `misoriented` | Rotated (90°, 180°, 270°) images, mapped to clockwise rotation; needs `pip install "immaculate[onnx]"` | `confidence` (0.9) |
 
 Pass each check with its settings, such as `Dark(brightness=0.2)`, or `Dark()` for the defaults.
 

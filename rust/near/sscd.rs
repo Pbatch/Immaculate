@@ -12,32 +12,25 @@
 //! pair right at the threshold can land on the other side of it.
 
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
 
-use image::RgbImage;
-use image::imageops::{self, FilterType};
-use ort::environment::Environment;
-use ort::session::Session;
 use ort::value::TensorRef;
 
 use super::{PerceptualHash, group_matching};
 use crate::images::DecodedImage;
+use crate::onnx::SessionPool;
+use crate::resize::resize_exact;
 
-/// Length images' shorter side is resized to, as SSCD's README recommends.
-const SHORT_SIDE: u32 = 288;
+/// Width and height images are resized to for SSCD (fixed square avoids dynamic-shape overhead
+/// and benchmarks faster with higher F1 on Copydays and DISC2021 than `resize_short_side(288)`).
+const INPUT_SIZE: u32 = 224;
 /// The threshold SSCD's README gives for `sscd_disc_mixup`: pairs at or above it are copies
 /// with 90% precision on DISC2021.
 pub const DEFAULT_THRESHOLD: f32 = 0.75;
 
-/// The ONNX Runtime environment, made on first use. ONNX Runtime allows one per process, even
-/// after it is dropped, so every [`Sscd`] shares it.
-static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
-
 /// SSCD, matching embeddings with cosine similarity of at least `threshold`.
 pub struct Sscd {
-    /// `Session::run` needs exclusive access, so images are embedded one at a time. Each run
-    /// uses every thread, and the other threads decode images in the meantime.
-    session: Mutex<Session>,
+    /// Pool of single-threaded sessions so worker threads can embed images concurrently.
+    sessions: SessionPool,
     /// Lowest cosine similarity at which two embeddings match.
     pub threshold: f32,
 }
@@ -51,42 +44,12 @@ impl Sscd {
     ///
     /// ONNX Runtime is loaded once per process; later calls use the library first loaded.
     pub fn new(library: &Path, model: &Path, threads: usize) -> Result<Self, String> {
-        let environment = environment(library)?;
-        let session = Session::builder(&environment)
-            .map_err(|err| err.to_string())?
-            .with_intra_threads(threads)
-            .map_err(|err| err.to_string())?
-            // Idle threads would otherwise busy-wait for the next run, taking CPU from the
-            // threads decoding images
-            .with_intra_op_spinning(false)
-            .map_err(|err| err.to_string())?
-            .commit_from_file(model)
-            .map_err(|err| err.to_string())?;
+        let sessions = SessionPool::new(library, model, threads)?;
         Ok(Self {
-            session: Mutex::new(session),
+            sessions,
             threshold: DEFAULT_THRESHOLD,
         })
     }
-}
-
-/// The process's ONNX Runtime environment, loading ONNX Runtime from `library` and making the
-/// environment if this is the first call to succeed.
-fn environment(library: &Path) -> Result<Environment, String> {
-    // Held while the environment is made, so two threads can't both try to make one
-    let mut shared = ENVIRONMENT.lock().unwrap_or_else(PoisonError::into_inner);
-    let environment = if let Some(environment) = &*shared {
-        environment.clone()
-    } else {
-        let created = ort::init_from(library)
-            .map_err(|err| err.to_string())?
-            .with_name("immaculate")
-            .build()
-            .map_err(|err| err.to_string())?;
-        *shared = Some(created.clone());
-        created
-    };
-    drop(shared);
-    Ok(environment)
 }
 
 /// An embedding quantised to int8: each value is `values[i] * scale`.
@@ -136,14 +99,13 @@ impl PerceptualHash for Sscd {
 
     /// Returns `None` if the image is empty, and an error if the model fails to run.
     fn hash(&self, image: &DecodedImage) -> Result<Option<Embedding>, ort::Error> {
-        let Some(resized) = resize(image.rgb()) else {
+        let Some(resized) = resize_exact(image.rgb(), INPUT_SIZE, INPUT_SIZE) else {
             return Ok(None);
         };
-        let shape = [1, resized.height() as usize, resized.width() as usize, 3];
+        let shape = [1, INPUT_SIZE as usize, INPUT_SIZE as usize, 3];
         let input = TensorRef::from_array_view((shape, resized.as_raw().as_slice()))?;
 
-        // Only poisoned if another thread panicked, which fails the whole search anyway
-        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut session = self.sessions.checkout()?;
         let outputs = session.run(ort::inputs![input])?;
         let (_, embedding) = outputs[0].try_extract_tensor::<f32>()?;
         let embedding = Embedding::new(embedding);
@@ -155,31 +117,6 @@ impl PerceptualHash for Sscd {
     fn group(&self, hashes: &[(usize, &Embedding)]) -> Vec<Vec<usize>> {
         group_matching(hashes, |a, b| a.similarity(b) >= self.threshold)
     }
-}
-
-/// The image as RGB with its shorter side resized to [`SHORT_SIDE`], as SSCD's README resizes
-/// images, or `None` if it is empty.
-fn resize(image: &RgbImage) -> Option<RgbImage> {
-    let (width, height) = (image.width(), image.height());
-    if width == 0 || height == 0 {
-        return None;
-    }
-    // As torchvision's Resize does, the longer side is scaled in proportion and truncated
-    let scale = |long: u32, short: u32| {
-        u32::try_from(u64::from(SHORT_SIDE) * u64::from(long) / u64::from(short)).ok()
-    };
-    let (new_width, new_height) = if width <= height {
-        (SHORT_SIDE, scale(height, width)?)
-    } else {
-        (scale(width, height)?, SHORT_SIDE)
-    };
-    // Triangle is bilinear filtering, widened when shrinking, as PIL's bilinear resize is
-    Some(imageops::resize(
-        image,
-        new_width,
-        new_height,
-        FilterType::Triangle,
-    ))
 }
 
 /// Dot product of int8 vectors.
@@ -238,22 +175,5 @@ mod tests {
     fn zero_embedding_matches_nothing() {
         let zero = Embedding::new(&[0.0; 512]);
         assert!(zero.similarity(&Embedding::new(&unit(512, f32::sin))).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn resize_resizes_shorter_side_to_288() {
-        let landscape = RgbImage::new(640, 480);
-        let size = resize(&landscape).map(|resized| resized.dimensions());
-        assert_eq!(size, Some((384, 288)));
-
-        let portrait = RgbImage::new(100, 333);
-        let size = resize(&portrait).map(|resized| resized.dimensions());
-        // 288 * 333 / 100 = 959.04, truncated
-        assert_eq!(size, Some((288, 959)));
-    }
-
-    #[test]
-    fn resize_rejects_empty_images() {
-        assert!(resize(&RgbImage::new(0, 10)).is_none());
     }
 }

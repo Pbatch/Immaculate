@@ -13,11 +13,9 @@ requires-python = ">=3.12"
 dependencies = []
 
 [project.optional-dependencies]
-sscd = [
-    # The "sscd" and "sscd_distilled" methods' models, in their own package because they would
-    # be nearly all of the size of Immaculate's wheels
-    "immaculate-onnx==0.2.0",
-    # Runs the models; the Rust bindings need 1.17 or later
+onnx = [
+    # Runs the ONNX-backed checks ("sscd", "sscd_distilled", "misoriented"); models are
+    # downloaded on demand from Hugging Face Hub and cached locally. The Rust bindings need 1.17+.
     "onnxruntime>=1.17",
 ]
 
@@ -38,8 +36,8 @@ benchmark = [
     "pyarrow==26.0.1",
 ]
 dev = [
-    # The tests run the SSCD methods, and the release workflow syncs this group without the
-    # project, so its sscd extra isn't installed
+    # The tests run the ONNX-backed checks, and the release workflow syncs this group without the
+    # project, so its onnx extra isn't installed
     "immaculate-onnx",
     # ONNX Runtime's last Intel Mac wheels are 1.23.2
     "onnxruntime==1.32.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
@@ -48,7 +46,7 @@ dev = [
     "pre-commit==4.7.0",
     "pytest==9.2.0",
     "ruff==0.17.6",
-    "ty==0.0.107",
+    "ty==1.0.0",
 ]
 docs = [
     "mkdocs==1.6.1",

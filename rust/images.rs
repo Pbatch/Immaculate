@@ -116,6 +116,17 @@ impl DecodedImage {
     }
 }
 
+/// Reads only the dimensions of the image file at `path` from its header, without decoding
+/// its pixels, or returns `None` if it can't be read or recognized.
+pub fn image_dimensions(path: &Path) -> Option<(u32, u32)> {
+    ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .into_dimensions()
+        .ok()
+}
+
 /// Decodes the image file at `path`, or returns `None` if it can't be read or decoded.
 pub fn load_image(path: &Path) -> Option<DynamicImage> {
     decode_image(path, &fs::read(path).ok()?)

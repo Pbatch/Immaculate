@@ -17,7 +17,7 @@ class ImmaculateChecker(Checker):
         self, threads: int, method: immaculate.Method = "pdq", sscd_model: str | None = None
     ) -> None:
         """`sscd_model`, a path relative to the repository's root, replaces the SSCD model
-        Immaculate's sscd extra installs, such as a student exported by
+        Immaculate's onnx extra installs, such as a student exported by
         dev/export_mobilenetv4_onnx.py."""
         super().__init__(threads)
         self.method = method
@@ -83,6 +83,9 @@ class ImmaculateChecker(Checker):
     def find_corrupt(self, images_dir: Path) -> Images:
         # Immaculate skips the images it can't decode, or that are empty, whatever checks run
         return to_images(immaculate.find_issues(images_dir, []).skipped)
+
+    def find_misoriented(self, images_dir: Path) -> Images:
+        return self.find_images(images_dir, "misoriented")
 
     def find_issues(self, images_dir: Path, checks: list[str]) -> dict[str, Found]:
         # One call, which decodes each image once for every check

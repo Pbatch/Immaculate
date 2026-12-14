@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, get_args
 
 from immaculate import Check, IssueName, Issues, _core, find_issues
-from immaculate._checks import CHECKS
+from immaculate._checks import CHECKS, DEFAULT_CHECKS
 
 ISSUE_NAMES: tuple[IssueName, ...] = get_args(IssueName.__value__)
 
@@ -36,6 +36,7 @@ IMAGE_TITLES: dict[str, str] = {
     "grayscale": "Grayscale",
     "low_contrast": "Low contrast",
     "truncated": "Truncated",
+    "misoriented": "Misoriented",
 }
 """Titles of the issues that find single images, by name."""
 
@@ -56,7 +57,10 @@ def format_text(issues: Issues) -> str:
                 lines.extend(f"  {path}" for path in duplicate_set)
         elif name != "skipped":
             lines = [f"{IMAGE_TITLES[name]}: {plural(len(found), 'image')}"]
-            lines.extend(f"  {path}" for path in found)
+            if isinstance(found, dict):
+                lines.extend(f"  {path} ({angle}°)" for path, angle in found.items())
+            else:
+                lines.extend(f"  {path}" for path in found)
         elif found:
             lines = [f"Skipped (could not decode or empty): {len(found)}"]
             lines.extend(f"  {path}" for path in found)
@@ -94,7 +98,7 @@ def main(
     checks: Iterable[Check] | None = None,
     show_progress: bool = False,
 ) -> int:
-    checks = list(checks) if checks is not None else [check() for check in CHECKS.values()]
+    checks = list(checks) if checks is not None else [check() for check in DEFAULT_CHECKS.values()]
     progress = ProgressBar() if show_progress else None
     try:
         issues = find_issues(input_dir, checks, progress=progress)
@@ -202,9 +206,11 @@ def cli(argv: list[str] | None = None) -> None:
         "--issues",
         nargs="+",
         choices=ISSUE_NAMES,
-        default=list(ISSUE_NAMES),
+        default=list(DEFAULT_CHECKS),
         metavar="ISSUE",
-        help=f"issues to look for, from {', '.join(ISSUE_NAMES)} (default: all of them)",
+        help=(
+            f"issues to look for, from {', '.join(ISSUE_NAMES)} (default: all except misoriented)"
+        ),
     )
     parser.add_argument(
         "--method",

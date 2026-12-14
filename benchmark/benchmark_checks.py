@@ -32,7 +32,7 @@ from pathlib import Path
 
 from benchmark_datasets.base_dataset import Dataset
 from benchmark_datasets.cifar import CIFAR10, CIFAR100
-from benchmark_datasets.copydays import Copydays
+from benchmark_datasets.copydays import Copydays, CopydaysOrientation
 from benchmark_datasets.disc import DISC2021
 from benchmark_datasets.ukbench import UKBench, UKBenchExact, UKBenchTransformed
 from checkers.base_checker import CHECKS, IMAGE_EXTENSIONS
@@ -64,6 +64,7 @@ DATASETS: dict[str, Dataset] = {
         UKBenchTransformed(),
         UKBenchExact(),
         Copydays(),
+        CopydaysOrientation(),
         CIFAR10(),
         CIFAR100(),
         DISC2021(),
@@ -187,7 +188,10 @@ def report(  # noqa: PLR0913 - the report's settings
             rows = report_duplicates(title, results, truth)
             fields = DUPLICATE_FIELDS
         else:
-            rows = report_images(title, check, results)
+            image_truth = dataset.image_ground_truth(images_dir, check)
+            if image_truth is not None:
+                image_truth &= {path.resolve() for path in paths}
+            rows = report_images(title, check, results, image_truth)
             fields = IMAGE_FIELDS
         save_csv(output_dir / check / f"{dataset.key}.csv", fields, rows)
 

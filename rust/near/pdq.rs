@@ -6,15 +6,16 @@
 //! matches C, all three are one set.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::f64::consts::PI;
 use std::rc::Rc;
 use std::sync::LazyLock;
 
 use super::multi_index::MultiIndex;
-use super::side_cache::SideCache;
 use super::{PerceptualHash, group_matching, group_with};
 use crate::images::DecodedImage;
+use crate::side_cache::SideCache;
 use image::RgbImage;
 
 /// Side length images are filtered and decimated to before the DCT.
@@ -25,6 +26,9 @@ const DCT_SIZE: usize = 16;
 const JAROSZ_PASSES: usize = 2;
 /// Meta's recommended match threshold, out of 256 bits.
 pub const DEFAULT_THRESHOLD: u32 = 31;
+/// Below this many unique hashes, brute-force pairwise comparison beats building a 4 MiB
+/// [`MultiIndex`].
+const MULTI_INDEX_MIN_HASHES: usize = 1024;
 
 /// A 256-bit hash. Bit `k` is bit `k % 64` of word `k / 64`.
 pub type Bits = [u64; 4];
@@ -98,23 +102,65 @@ impl PerceptualHash for Pdq {
     }
 
     fn group(&self, hashes: &[(usize, &Orientations)]) -> Vec<Vec<usize>> {
-        let unrotated = hashes
-            .iter()
-            .map(|(_, orientations)| orientations[0])
-            .collect();
-        let Some(index) = MultiIndex::new(unrotated, self.threshold) else {
-            return group_matching(hashes, |orientations, other| {
+        // Deduplicate identical unrotated hashes first so large clusters of identical images
+        // collapse to one entry in the index and avoid quadratic duplicate checks.
+        let mut by_bits: HashMap<Bits, usize> = HashMap::with_capacity(hashes.len());
+        let mut unique: Vec<(usize, &Orientations)> = Vec::with_capacity(hashes.len());
+        let mut members: Vec<Vec<usize>> = Vec::with_capacity(hashes.len());
+        for &(index, orientations) in hashes {
+            if let Some(&uid) = by_bits.get(&orientations[0]) {
+                members[uid].push(index);
+            } else {
+                let uid = unique.len();
+                by_bits.insert(orientations[0], uid);
+                unique.push((uid, orientations));
+                members.push(vec![index]);
+            }
+        }
+
+        let brute_force = || {
+            group_matching(&unique, |orientations, other| {
                 orientations
                     .iter()
                     .any(|bits| distance(bits, &other[0]) <= self.threshold)
-            });
+            })
         };
-        // Each image's orientations against the later images as they are, as above
-        group_with(hashes, |a, sets| {
-            for bits in hashes[a].1 {
-                index.find(bits, a + 1, |b| sets.union(a, b));
+        let unique_groups = if unique.len() < MULTI_INDEX_MIN_HASHES {
+            brute_force()
+        } else {
+            let unrotated = unique
+                .iter()
+                .map(|(_, orientations)| orientations[0])
+                .collect();
+            MultiIndex::new(unrotated, self.threshold).map_or_else(brute_force, |index| {
+                // Each unique image's orientations against later unique images as they are
+                group_with(&unique, |a, sets| {
+                    for bits in unique[a].1 {
+                        index.find(bits, a + 1, |b| sets.union(a, b));
+                    }
+                })
+            })
+        };
+
+        let mut merged = vec![false; unique.len()];
+        let mut groups: Vec<Vec<usize>> = Vec::new();
+        for group in unique_groups {
+            let mut combined = Vec::new();
+            for uid in group {
+                merged[uid] = true;
+                combined.extend_from_slice(&members[uid]);
             }
-        })
+            combined.sort_unstable();
+            groups.push(combined);
+        }
+        // Clusters of identical hashes that matched no other unique hash
+        for (uid, member_indices) in members.into_iter().enumerate() {
+            if !merged[uid] && member_indices.len() > 1 {
+                groups.push(member_indices);
+            }
+        }
+        groups.sort_unstable_by_key(|group| group[0]);
+        groups
     }
 }
 
@@ -256,31 +302,41 @@ fn cached_axis_taps(length: usize) -> Rc<[Tap]> {
 /// after `JAROSZ_PASSES` box filters.
 ///
 /// Starting from the sampled pixel, each pass spreads every weight evenly over the inputs
-/// the box filter averages for that output, i.e. applies the transposed filter.
+/// the box filter averages for that output (the transposed filter), using a difference array
+/// so each pass is linear in the active span rather than quadratic.
 fn axis_taps(length: usize) -> Vec<Tap> {
     let window = window_size(length);
+    let mut weights = Vec::new();
+    let mut diff = Vec::new();
     (0..BUFFER_SIZE)
         .map(|i| {
-            let mut weights = vec![0.0f64; length];
-            weights[sample_index(i, length)] = 1.0;
-            let (mut first, mut last) = (sample_index(i, length), sample_index(i, length));
+            let sample = sample_index(i, length);
+            let (mut first, mut last) = (sample, sample);
+            weights.clear();
+            weights.push(1.0_f64);
             for _ in 0..JAROSZ_PASSES {
-                let mut spread = vec![0.0f64; length];
-                let (mut new_first, mut new_last) = (length, 0);
-                for (output, &weight) in weights.iter().enumerate().take(last + 1).skip(first) {
-                    let (low, high) = box_range(output, length, window);
+                let (new_first, _) = box_range(first, length, window);
+                let (_, new_last) = box_range(last, length, window);
+                let span = new_last - new_first + 1;
+                diff.clear();
+                diff.resize(span + 1, 0.0_f64);
+                for (offset, &weight) in weights.iter().enumerate() {
+                    let (low, high) = box_range(first + offset, length, window);
                     #[expect(clippy::cast_precision_loss, reason = "windows are small")]
                     let share = weight / (high - low + 1) as f64;
-                    for spread_weight in &mut spread[low..=high] {
-                        *spread_weight += share;
-                    }
-                    new_first = new_first.min(low);
-                    new_last = new_last.max(high);
+                    diff[low - new_first] += share;
+                    diff[high - new_first + 1] -= share;
                 }
-                (weights, first, last) = (spread, new_first, new_last);
+                weights.clear();
+                let mut running = 0.0_f64;
+                for &delta in &diff[..span] {
+                    running += delta;
+                    weights.push(running);
+                }
+                (first, last) = (new_first, new_last);
             }
             #[expect(clippy::cast_possible_truncation, reason = "weights are in [0, 1]")]
-            let weights = weights[first..=last].iter().map(|&w| w as f32).collect();
+            let weights = weights.iter().map(|&w| w as f32).collect();
             Tap {
                 start: first,
                 weights,
@@ -364,29 +420,34 @@ mod tests {
 
     #[test]
     fn group_matches_comparing_every_pair() {
-        let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
-        // Unrelated images, near copies of each other, and one large set of identical hashes
-        let mut hashes: Vec<Orientations> =
-            (0..300).map(|_| [(); 8].map(|()| rng.bits())).collect();
-        for position in 0..300 {
-            let mut copy = hashes[position];
-            for bit in 0..position % 60 {
-                copy[0][bit / 64] ^= 1 << (bit % 64);
+        // Test both below and above `MULTI_INDEX_MIN_HASHES` so both the brute-force and
+        // `MultiIndex` paths (plus deduplication of identical hashes) are covered.
+        for base_count in [300, 600] {
+            let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
+            // Unrelated images, near copies of each other, and one large set of identical hashes
+            let mut hashes: Vec<Orientations> = (0..base_count)
+                .map(|_| [(); 8].map(|()| rng.bits()))
+                .collect();
+            for position in 0..base_count {
+                let mut copy = hashes[position];
+                for bit in 0..position % 60 {
+                    copy[0][bit / 64] ^= 1 << (bit % 64);
+                }
+                copy.swap(0, position % 8);
+                hashes.push(copy);
             }
-            copy.swap(0, position % 8);
-            hashes.push(copy);
-        }
-        hashes.extend(std::iter::repeat_n(hashes[7], 500));
+            hashes.extend(std::iter::repeat_n(hashes[7], 500));
 
-        let indexed: Vec<(usize, &Orientations)> = hashes.iter().enumerate().collect();
-        let pdq = Pdq::default();
-        let expected = group_matching(&indexed, |orientations, other| {
-            orientations
-                .iter()
-                .any(|bits| distance(bits, &other[0]) <= pdq.threshold)
-        });
-        assert!(expected.iter().any(|group| group.len() > 500));
-        assert_eq!(pdq.group(&indexed), expected);
+            let indexed: Vec<(usize, &Orientations)> = hashes.iter().enumerate().collect();
+            let pdq = Pdq::default();
+            let expected = group_matching(&indexed, |orientations, other| {
+                orientations
+                    .iter()
+                    .any(|bits| distance(bits, &other[0]) <= pdq.threshold)
+            });
+            assert!(expected.iter().any(|group| group.len() > 500));
+            assert_eq!(pdq.group(&indexed), expected);
+        }
     }
 
     #[test]

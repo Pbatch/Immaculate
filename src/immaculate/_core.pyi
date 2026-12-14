@@ -10,6 +10,7 @@ from immaculate._checks import (
     LowContrast,
     LowInformation,
     Method,
+    Misoriented,
     OddAspectRatio,
     OddSize,
 )
@@ -18,6 +19,8 @@ IMAGE_EXTENSIONS: tuple[str, ...]
 METHODS: tuple[Method, ...]
 PDQ_THRESHOLD: int
 SSCD_THRESHOLD: float
+ORIENTATION_CONFIDENCE: float
+ORIENTATION_SIZE: int
 
 def find_issues(
     input_dir: str | PathLike[str] | Iterable[str | PathLike[str]],
@@ -35,6 +38,8 @@ def find_issues(
     grayscale: Grayscale | None = None,
     low_contrast: LowContrast | None = None,
     truncated: bool = False,
+    misoriented: Misoriented | None = None,
+    orientation_model: str | PathLike[str] | None = None,
     progress: Callable[[int, int], object] | None = None,
 ) -> tuple[
     list[list[Path]],
@@ -49,6 +54,7 @@ def find_issues(
     list[Path],
     list[Path],
     list[Path],
+    list[tuple[Path, int]],
 ]: ...
 def perceptual_hash(path: str | PathLike[str]) -> int | None: ...
 def pdq_hash(path: str | PathLike[str]) -> str | None: ...

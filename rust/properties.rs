@@ -16,7 +16,9 @@ use std::borrow::Cow;
 
 use image::{DynamicImage, GrayImage};
 
-use self::pixels::{PixelStats, Thresholds, bright_level, not_light_level};
+use self::pixels::{
+    PixelStats, Thresholds, bright_level, is_dark, is_grayscale_rgb, is_light, not_light_level,
+};
 pub use self::settings::{
     Blurry, Dark, Grayscale, Light, LowContrast, LowInformation, OddAspectRatio, OddSize,
 };
@@ -71,7 +73,7 @@ pub struct Measurement {
 
 impl Settings {
     /// Whether any check runs that needs each image's pixels, not just its dimensions.
-    const fn needs_pixels(&self) -> bool {
+    pub const fn needs_pixels(&self) -> bool {
         self.dark.is_some()
             || self.light.is_some()
             || self.blurry.is_some()
@@ -80,10 +82,13 @@ impl Settings {
             || self.low_contrast.is_some()
     }
 
-    /// Runs the checks of one image on its own. `image` must not be empty.
-    pub fn measure(&self, decoded: &DecodedImage) -> Measurement {
-        let image = decoded.image();
-        let (width, height) = (image.width(), image.height());
+    /// Whether any check runs that needs only the image's dimensions.
+    pub const fn needs_dimensions(&self) -> bool {
+        self.odd_aspect_ratio.is_some() || self.odd_size.is_some()
+    }
+
+    /// Runs the dimension-only checks for an image of `width` by `height` pixels.
+    pub fn measure_dimensions(&self, width: u32, height: u32) -> Measurement {
         let mut measurement = Measurement {
             side: f64::from(width).sqrt() * f64::from(height).sqrt(),
             ..Measurement::default()
@@ -92,7 +97,90 @@ impl Settings {
             let (short, long) = (width.min(height), width.max(height));
             measurement.odd_aspect_ratio = f64::from(short) / f64::from(long) < odd.ratio;
         }
-        if !self.needs_pixels() {
+        measurement
+    }
+
+    /// Single-check fast paths that can stop early without scanning the whole image or building
+    /// histograms and thumbnails. Returns whether a fast path handled all enabled pixel checks.
+    fn measure_single_pixel_check(
+        &self,
+        decoded: &DecodedImage,
+        measurement: &mut Measurement,
+    ) -> bool {
+        let image = decoded.image();
+        let (width, height) = (image.width(), image.height());
+        if let Some(gray) = self.grayscale
+            && self.dark.is_none()
+            && self.light.is_none()
+            && self.blurry.is_none()
+            && self.low_information.is_none()
+            && self.low_contrast.is_none()
+        {
+            measurement.grayscale = !image.color().has_color()
+                || is_grayscale_rgb(decoded.rgb().as_raw(), gray.tolerance);
+            return true;
+        }
+        if let Some(dark) = self.dark
+            && self.light.is_none()
+            && self.blurry.is_none()
+            && self.low_information.is_none()
+            && self.grayscale.is_none()
+            && self.low_contrast.is_none()
+        {
+            measurement.dark = if image.color().has_color() {
+                is_dark::<3>(
+                    decoded.rgb().as_raw(),
+                    width,
+                    height,
+                    dark.brightness,
+                    dark.fraction,
+                )
+            } else {
+                is_dark::<1>(
+                    luma8(image).as_raw(),
+                    width,
+                    height,
+                    dark.brightness,
+                    dark.fraction,
+                )
+            };
+            return true;
+        }
+        if let Some(light) = self.light
+            && self.dark.is_none()
+            && self.blurry.is_none()
+            && self.low_information.is_none()
+            && self.grayscale.is_none()
+            && self.low_contrast.is_none()
+        {
+            measurement.light = if image.color().has_color() {
+                is_light::<3>(
+                    decoded.rgb().as_raw(),
+                    width,
+                    height,
+                    light.brightness,
+                    light.fraction,
+                )
+            } else {
+                is_light::<1>(
+                    luma8(image).as_raw(),
+                    width,
+                    height,
+                    light.brightness,
+                    light.fraction,
+                )
+            };
+            return true;
+        }
+        false
+    }
+
+    /// Runs the checks of one image on its own. `image` must not be empty.
+    pub fn measure(&self, decoded: &DecodedImage) -> Measurement {
+        let image = decoded.image();
+        let (width, height) = (image.width(), image.height());
+        let mut measurement = self.measure_dimensions(width, height);
+        if !self.needs_pixels() || self.measure_single_pixel_check(decoded, &mut measurement) {
             return measurement;
         }
 
@@ -257,6 +345,44 @@ mod tests {
             !ALL.measure(&rgb(35, 100, |_, _| [9, 99, 199]))
                 .odd_aspect_ratio
         );
+    }
+
+    #[test]
+    fn single_check_fast_paths_match_full_pass() {
+        let images = [
+            rgb(64, 48, |_, _| [0, 0, 0]),
+            rgb(64, 48, |_, _| [255, 255, 255]),
+            rgb(
+                64,
+                48,
+                |x, _| if x == 0 { [255, 255, 255] } else { [0, 0, 0] },
+            ),
+            rgb(64, 48, |_, _| [100, 102, 101]),
+            rgb(64, 48, |_, _| [100, 103, 101]),
+            DecodedImage::new(DynamicImage::ImageLuma8(GrayImage::from_pixel(
+                16,
+                16,
+                Luma([40]),
+            ))),
+        ];
+        for image in &images {
+            let full = ALL.measure(image);
+            let dark_only = Settings {
+                dark: ALL.dark,
+                ..Settings::default()
+            };
+            let light_only = Settings {
+                light: ALL.light,
+                ..Settings::default()
+            };
+            let gray_only = Settings {
+                grayscale: ALL.grayscale,
+                ..Settings::default()
+            };
+            assert_eq!(dark_only.measure(image).dark, full.dark);
+            assert_eq!(light_only.measure(image).light, full.light);
+            assert_eq!(gray_only.measure(image).grayscale, full.grayscale);
+        }
     }
 
     #[test]

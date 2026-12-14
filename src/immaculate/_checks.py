@@ -18,6 +18,7 @@ type IssueName = Literal[
     "grayscale",
     "low_contrast",
     "truncated",
+    "misoriented",
 ]
 """A check's name, as in its `name`, the fields of `Issues` and the command line."""
 
@@ -52,7 +53,7 @@ class NearDuplicates:
     - `"sscd"`: images whose embeddings from Meta's SSCD copy detection model have cosine
       similarity of at least 0.75. Catches heavier edits than hashes, such as crops and
       overlays, but is much slower. The model, quantised to int8, and ONNX Runtime, which
-      runs it, come with the `sscd` extra: `pip install "immaculate[sscd]"`. Matches chain,
+      runs it, come with the `onnx` extra: `pip install "immaculate[onnx]"`. Matches chain,
       as with `"pdq"`.
     - `"sscd_distilled"`: as `"sscd"`, with the same 0.75 threshold, but using a small
       MobileNetV4 model trained to reproduce SSCD's embeddings. About 4x faster than
@@ -207,6 +208,27 @@ class Truncated:
     name: ClassVar[IssueName] = "truncated"
 
 
+@dataclass(frozen=True)
+class Misoriented:
+    """Find misoriented (rotated 90°, 180°, or 270°) images: those whose highest non-upright
+    orientation probability from a distilled 4-way MobileNetV4 ONNX classifier (run on the
+    image resized to 192x192) is at least `confidence`.
+
+    `Issues.misoriented` maps each flagged path to its predicted clockwise rotation (`90`,
+    `180`, or `270`), which is also the counter-clockwise angle to pass to
+    `PIL.Image.rotate(angle, expand=True)` to make it upright.
+
+    Requires the `onnx` extra (`pip install "immaculate[onnx]"`), which installs ONNX Runtime
+    and the model. Not run by default unless included in `issues`.
+    """
+
+    name: ClassVar[IssueName] = "misoriented"
+    confidence: float = 0.9
+
+    def __post_init__(self) -> None:
+        _check_range(self, "confidence", 0, 1)
+
+
 type Check = (
     ExactDuplicates
     | NearDuplicates
@@ -219,6 +241,7 @@ type Check = (
     | Grayscale
     | LowContrast
     | Truncated
+    | Misoriented
 )
 """A check `find_issues` can run, with its settings."""
 
@@ -227,3 +250,8 @@ CHECK_TYPES: tuple[type[Check], ...] = get_args(Check.__value__)
 
 CHECKS: dict[str, type[Check]] = {check.name: check for check in CHECK_TYPES}
 """Each check's class, by name."""
+
+DEFAULT_CHECKS: dict[str, type[Check]] = {
+    name: check for name, check in CHECKS.items() if check is not Misoriented
+}
+"""Checks run when `issues` isn't given: every fast, zero-dependency check."""

@@ -5,48 +5,74 @@ use image::GrayImage;
 /// The standard deviation of the image's Laplacian, 4 times each inner pixel less its 4
 /// nearest neighbours, or `None` if the image has no inner pixels.
 pub fn laplacian_spread(image: &GrayImage) -> Option<f64> {
-    let (width, height) = image.dimensions();
+    let (width, height) = (image.width() as usize, image.height() as usize);
     if width < 3 || height < 3 {
         return None;
     }
-    let value = |x: u32, y: u32| i32::from(image.get_pixel(x, y).0[0]);
-    let mut moments = Moments::default();
+    let raw = image.as_raw();
+    let mut sum = 0_i64;
+    let mut sum_squares = 0_u64;
     for y in 1..height - 1 {
+        let prev = &raw[(y - 1) * width..y * width];
+        let curr = &raw[y * width..(y + 1) * width];
+        let next = &raw[(y + 1) * width..(y + 2) * width];
+        // A row of up to 256 pixels has at most 256 * 1020^2 < 2^29, fitting in u32,
+        // and larger thumbnails are summed in u64 per row.
+        let mut row_sum = 0_i64;
+        let mut row_squares = 0_u64;
         for x in 1..width - 1 {
-            let laplacian = 4 * value(x, y)
-                - value(x - 1, y)
-                - value(x + 1, y)
-                - value(x, y - 1)
-                - value(x, y + 1);
-            moments.add(f64::from(laplacian));
+            let laplacian = 4 * i32::from(curr[x])
+                - i32::from(curr[x - 1])
+                - i32::from(curr[x + 1])
+                - i32::from(prev[x])
+                - i32::from(next[x]);
+            row_sum += i64::from(laplacian);
+            row_squares += u64::from((laplacian * laplacian).unsigned_abs());
         }
+        sum += row_sum;
+        sum_squares += row_squares;
     }
-    Some(moments.std())
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "thumbnail pixel counts and Laplacian sums are far below 2^53"
+    )]
+    let (count, sum, sum_squares) = (
+        ((width - 2) * (height - 2)) as f64,
+        sum as f64,
+        sum_squares as f64,
+    );
+    let mean = sum / count;
+    Some(mean.mul_add(-mean, sum_squares / count).max(0.0).sqrt())
 }
 
 /// Running sums for a population standard deviation.
 #[derive(Default)]
 pub struct Moments {
-    count: f64,
-    sum: f64,
-    sum_squares: f64,
+    count: u64,
+    sum: u64,
+    sum_squares: u64,
 }
 
 impl Moments {
-    pub fn add(&mut self, value: f64) {
-        self.count += 1.0;
+    pub fn add_u8(&mut self, value: u8) {
+        let value = u64::from(value);
+        self.count += 1;
         self.sum += value;
-        self.sum_squares = value.mul_add(value, self.sum_squares);
+        self.sum_squares += value * value;
     }
 
     pub fn std(&self) -> f64 {
-        if self.count == 0.0 {
+        if self.count == 0 {
             return 0.0;
         }
-        let mean = self.sum / self.count;
-        mean.mul_add(-mean, self.sum_squares / self.count)
-            .max(0.0)
-            .sqrt()
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "thumbnail pixel counts and sums are far below 2^53"
+        )]
+        let (count, sum, sum_squares) =
+            (self.count as f64, self.sum as f64, self.sum_squares as f64);
+        let mean = sum / count;
+        mean.mul_add(-mean, sum_squares / count).max(0.0).sqrt()
     }
 }
 

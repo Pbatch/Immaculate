@@ -23,3 +23,4 @@
         - Grayscale
         - LowContrast
         - Truncated
+        - Misoriented

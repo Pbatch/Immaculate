@@ -3,9 +3,10 @@ name = "benchmark-immaculate"
 version = "0"
 requires-python = "==3.12.*"
 dependencies = [
-    "immaculate[sscd]",
-    "loguru==0.7.3",
-    "onnxruntime==1.31.0",
+    "immaculate",
+    "immaculate-onnx",
+    "loguru==0.8.0",
+    "onnxruntime==1.32.0",
 ]
 
 [tool.uv]

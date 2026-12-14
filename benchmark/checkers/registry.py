@@ -31,6 +31,12 @@ class CheckerSpec:
 
 
 CHECKERS: dict[str, CheckerSpec] = {
+    "check-orientation": CheckerSpec(
+        "check-orientation",
+        "checkers.check_orientation_checker",
+        "CheckOrientationChecker",
+        ("check-orientation", "torch"),
+    ),
     "cleanvision": CheckerSpec(
         "cleanvision", "checkers.cleanvision_checker", "CleanVisionChecker", ("cleanvision",)
     ),
@@ -38,6 +44,12 @@ CHECKERS: dict[str, CheckerSpec] = {
     "czkawka": CheckerSpec("czkawka", "checkers.czkawka_checker", "CzkawkaChecker", ()),
     "czkawka-dihedral": CheckerSpec(
         "czkawka", "checkers.czkawka_checker", "CzkawkaChecker", (), {"dihedral": True}
+    ),
+    "deep-image-orientation": CheckerSpec(
+        "deep-image-orientation",
+        "checkers.deep_image_orientation_checker",
+        "DeepImageOrientationChecker",
+        ("onnxruntime", "huggingface-hub"),
     ),
     "fastdup": CheckerSpec("fastdup", "checkers.fastdup_checker", "FastdupChecker", ("fastdup",)),
     "imagededup-phash": CheckerSpec(
