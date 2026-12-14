@@ -58,9 +58,9 @@ MODELS: dict[str, ModelSpec] = {
         revision="8344f5a5aef42850d279df6adcacbbac131f31b5",
         sha256="71f038e1986e0551d69e3ef49a39f5c0b68070ab1d73a1824eaff3657daedfde",
     ),
-    "vertical_flip": ModelSpec(
+    "orientation": ModelSpec(
         repo_id="PBatch23888/immaculate-orientation",
-        filename="vertical_flip.onnx",
+        filename="orientation.onnx",
         revision=None,
         sha256=None,
     ),

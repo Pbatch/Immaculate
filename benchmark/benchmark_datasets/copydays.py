@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from benchmark_datasets.base_dataset import (
@@ -6,9 +7,29 @@ from benchmark_datasets.base_dataset import (
     extract,
     fetch,
     group_pairs,
-    link_or_copy,
 )
 from PIL import Image, ImageOps
+
+PATCH_FILE = Path(__file__).parent / "patch.jsonl"
+ROTATIONS: dict[int, Image.Transpose] = {
+    90: Image.Transpose.ROTATE_90,
+    180: Image.Transpose.ROTATE_180,
+    270: Image.Transpose.ROTATE_270,
+}
+
+
+def _load_rotations(dataset: str) -> dict[str, int]:
+    """Per-image CCW rotation fixes (in degrees) from `patch.jsonl` for `dataset`."""
+    if not PATCH_FILE.is_file():
+        return {}
+    fixes: dict[str, int] = {}
+    for line in PATCH_FILE.read_text().splitlines():
+        if not line.strip():
+            continue
+        entry = json.loads(line)
+        if entry.get("dataset") == dataset and "rotate_ccw" in entry:
+            fixes[entry["image"]] = int(entry["rotate_ccw"])
+    return fixes
 
 
 class Copydays(Dataset):
@@ -37,22 +58,37 @@ class Copydays(Dataset):
         return GroundTruth(group_pairs(images_dir.iterdir(), lambda path: path.stem[:4]))
 
 
-class CopydaysFlipped(Dataset):
-    """The 157 original INRIA Copydays holiday photos, each upright and vertically flipped
-    (314 images, 157 flipped)."""
+class CopydaysOrientation(Dataset):
+    """The 157 original INRIA Copydays holiday photos in all four orientations: upright (0°)
+    and rotated 90°, 180°, and 270° clockwise (628 images, 471 misoriented)."""
 
-    key = "copydays-flipped"
-    name = "INRIA Copydays (upright + vertically flipped)"
+    key = "copydays-orientation"
+    name = "INRIA Copydays (4-way orientation)"
 
     def build(self, images_dir: Path, data_dir: Path) -> None:
         source_dir = Copydays().prepare(data_dir)
+        rotations = _load_rotations(Copydays.key)
         for source in sorted(source_dir.glob("*00.jpg")):
-            link_or_copy(source, images_dir / f"{source.stem}_upright.jpg")
             with Image.open(source) as opened:
-                flipped = ImageOps.flip(ImageOps.exif_transpose(opened).convert("RGB"))
-                flipped.save(images_dir / f"{source.stem}_vflip.jpg", quality=95)
+                upright = ImageOps.exif_transpose(opened).convert("RGB")
+            if (angle := rotations.get(source.name)) is not None:
+                upright = upright.transpose(ROTATIONS[angle])
+            upright.save(images_dir / f"{source.stem}_0.jpg", quality=95)
+            upright.transpose(Image.Transpose.ROTATE_270).save(
+                images_dir / f"{source.stem}_90.jpg", quality=95
+            )
+            upright.transpose(Image.Transpose.ROTATE_180).save(
+                images_dir / f"{source.stem}_180.jpg", quality=95
+            )
+            upright.transpose(Image.Transpose.ROTATE_90).save(
+                images_dir / f"{source.stem}_270.jpg", quality=95
+            )
 
     def image_ground_truth(self, images_dir: Path, check: str) -> set[Path] | None:
-        if check != "vertically_flipped":
+        if check != "misoriented":
             return None
-        return {path.resolve() for path in images_dir.glob("*_vflip.jpg")}
+        return {
+            path.resolve()
+            for path in images_dir.glob("*.jpg")
+            if not path.stem.endswith("_0")
+        }

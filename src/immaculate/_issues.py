@@ -16,10 +16,10 @@ from immaculate._checks import (
     Light,
     LowContrast,
     LowInformation,
+    Misoriented,
     NearDuplicates,
     OddAspectRatio,
     OddSize,
-    VerticallyFlipped,
 )
 from immaculate._models import resolve_model
 
@@ -60,22 +60,25 @@ class Issues:
     """Images with low contrast; see `LowContrast`."""
     truncated: list[Path] | None
     """Images whose files end early; see `Truncated`."""
-    vertically_flipped: list[Path] | None
-    """Upside-down (vertically flipped) images; see `VerticallyFlipped`."""
+    misoriented: dict[Path, int] | None
+    """Misoriented images mapped to their clockwise rotation (`90`, `180`, or `270`); see
+    `Misoriented`."""
     skipped: list[Path]
     """Images that could not be read or decoded, or are empty, whatever checks ran. No other
     field includes them."""
 
-    def to_dict(self) -> dict[str, list[str] | list[list[str]]]:
+    def to_dict(self) -> dict[str, list[str] | list[list[str]] | dict[str, int]]:
         """The fields of the checks that ran, and `skipped`, with paths as strings, ready
         for `json.dumps`."""
-        output: dict[str, list[str] | list[list[str]]] = {}
+        output: dict[str, list[str] | list[list[str]] | dict[str, int]] = {}
         for field in fields(self):
             found = getattr(self, field.name)
             if found is None:
                 continue
             if field.name in SET_ISSUES:
                 output[field.name] = [[str(path) for path in images] for images in found]
+            elif isinstance(found, dict):
+                output[field.name] = {str(path): angle for path, angle in found.items()}
             else:
                 output[field.name] = [str(path) for path in found]
         return output
@@ -144,25 +147,23 @@ def find_issues(
     folder, `OSError` if part of the folder cannot be read (listed files that cannot be read
     are skipped instead), `ValueError` for a check given twice, `TypeError` if `issues`
     holds anything that isn't a check, `ModuleNotFoundError` if an ONNX-backed check (`"sscd"`,
-    `"sscd_distilled"`, or `VerticallyFlipped`) is used without the `onnx` extra, and
+    `"sscd_distilled"`, or `Misoriented`) is used without the `onnx` extra, and
     `RuntimeError` if ONNX Runtime can't load the model.
     """
     checks = resolve_checks(issues)
     near = _check_of(checks, NearDuplicates)
     method = near.method if near else None
-    vertically_flipped = _check_of(checks, VerticallyFlipped)
+    misoriented = _check_of(checks, Misoriented)
     uses_sscd = method in SSCD_METHODS
     if uses_sscd:
         onnxruntime = _onnxruntime_library(f'method "{method}"')
-    elif vertically_flipped is not None:
-        onnxruntime = _onnxruntime_library('check "vertically_flipped"')
+    elif misoriented is not None:
+        onnxruntime = _onnxruntime_library('check "misoriented"')
     else:
         onnxruntime = None
     model = _onnx_model(method, f'method "{method}"') if uses_sscd and method is not None else None
-    vertical_flip_model = (
-        _onnx_model("vertical_flip", 'check "vertically_flipped"')
-        if vertically_flipped is not None
-        else None
+    orientation_model = (
+        _onnx_model("orientation", 'check "misoriented"') if misoriented is not None else None
     )
     (
         exact_duplicates,
@@ -177,7 +178,7 @@ def find_issues(
         grayscale,
         low_contrast,
         truncated,
-        flipped,
+        misoriented_found,
     ) = _core.find_issues(
         input_dir,
         exact="exact_duplicates" in checks,
@@ -193,8 +194,8 @@ def find_issues(
         grayscale=_check_of(checks, Grayscale),
         low_contrast=_check_of(checks, LowContrast),
         truncated="truncated" in checks,
-        vertically_flipped=vertically_flipped,
-        vertical_flip_model=vertical_flip_model,
+        misoriented=misoriented,
+        orientation_model=orientation_model,
         progress=progress,
     )
 
@@ -213,7 +214,7 @@ def find_issues(
         grayscale=ran("grayscale", grayscale),
         low_contrast=ran("low_contrast", low_contrast),
         truncated=ran("truncated", truncated),
-        vertically_flipped=ran("vertically_flipped", flipped),
+        misoriented=ran("misoriented", dict(misoriented_found)),
         skipped=skipped,
     )
 

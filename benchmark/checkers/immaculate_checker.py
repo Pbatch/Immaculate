@@ -84,8 +84,8 @@ class ImmaculateChecker(Checker):
         # Immaculate skips the images it can't decode, or that are empty, whatever checks run
         return to_images(immaculate.find_issues(images_dir, []).skipped)
 
-    def find_vertically_flipped(self, images_dir: Path) -> Images:
-        return self.find_images(images_dir, "vertically_flipped")
+    def find_misoriented(self, images_dir: Path) -> Images:
+        return self.find_images(images_dir, "misoriented")
 
     def find_issues(self, images_dir: Path, checks: list[str]) -> dict[str, Found]:
         # One call, which decodes each image once for every check

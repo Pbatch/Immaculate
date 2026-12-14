@@ -1,0 +1,4 @@
+checker,runs,seconds,seconds_min,seconds_max,peak_memory_mib,memory_method,images,labelled_images,correct_images,precision,recall
+Immaculate,1,2.831,2.831,2.831,683.2,cgroup-anon,383,471,377,0.9843,0.8004
+deep-image-orientation,1,58.562,58.562,58.562,3023.5,cgroup-anon,476,471,463,0.9727,0.9830
+check-orientation,1,37.412,37.412,37.412,1913.5,cgroup-anon,468,471,457,0.9765,0.9703

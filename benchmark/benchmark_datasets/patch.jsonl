@@ -1,0 +1,9 @@
+{"dataset": "copydays", "image": "200500.jpg", "rotate_ccw": 90, "reason": "stored 90 deg CW after EXIF transpose"}
+{"dataset": "copydays", "image": "200700.jpg", "rotate_ccw": 270, "reason": "stored 90 deg CCW without EXIF orientation tag"}
+{"dataset": "copydays", "image": "202500.jpg", "rotate_ccw": 270, "reason": "stored 90 deg CCW after EXIF transpose"}
+{"dataset": "copydays", "image": "205200.jpg", "rotate_ccw": 270, "reason": "stored 90 deg CCW without EXIF orientation tag"}
+{"dataset": "copydays", "image": "205600.jpg", "rotate_ccw": 270, "reason": "stored 90 deg CCW without EXIF orientation tag"}
+{"dataset": "copydays", "image": "206000.jpg", "rotate_ccw": 270, "reason": "stored 90 deg CCW without EXIF orientation tag"}
+{"dataset": "copydays", "image": "209000.jpg", "rotate_ccw": 270, "reason": "stored 90 deg CCW without EXIF orientation tag"}
+{"dataset": "copydays", "image": "211900.jpg", "rotate_ccw": 270, "reason": "stored 90 deg CCW without EXIF orientation tag"}
+{"dataset": "copydays", "image": "213300.jpg", "rotate_ccw": 90, "reason": "stored 90 deg CW without EXIF orientation tag"}

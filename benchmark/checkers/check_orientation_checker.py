@@ -11,7 +11,7 @@ IMAGE_SIZE = 224
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 BATCH_SIZE = 32
-UPSIDE_DOWN_CLASS = 2
+UPRIGHT_CLASS = 0
 """Class indices from check_orientation/dataloaders.py: np.rot90(image, k) for k in 0..3."""
 
 
@@ -30,11 +30,11 @@ def preprocess(path: Path) -> np.ndarray | None:
 
 class CheckOrientationChecker(Checker):
     """ternaus's `check-orientation` (`swsl_resnext50_32x4d` 4-way rotation classifier) on CPU.
-    Flags images predicted as 180° (class 2)."""
+    Flags images predicted as non-upright (90°, 180°, or 270°)."""
 
     name = "check-orientation"
 
-    def find_vertically_flipped(self, images_dir: Path) -> Images:
+    def find_misoriented(self, images_dir: Path) -> Images:
         import torch  # noqa: PLC0415
         from check_orientation.pre_trained_models import create_model  # noqa: PLC0415
 
@@ -81,5 +81,5 @@ class CheckOrientationChecker(Checker):
         probs = model(batch)
         predictions = torch.argmax(probs, dim=1).tolist()
         for path, pred in zip(paths, predictions, strict=True):
-            if pred == UPSIDE_DOWN_CLASS:
+            if pred != UPRIGHT_CLASS:
                 flipped.add(path.resolve())

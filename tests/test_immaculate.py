@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import NamedTuple, get_args
 
 import pytest
-from immaculate_onnx import SSCD_DISTILLED_MODEL, SSCD_MODEL, VERTICAL_FLIP_MODEL
+from immaculate_onnx import ORIENTATION_MODEL, SSCD_DISTILLED_MODEL, SSCD_MODEL
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import immaculate
@@ -30,11 +30,11 @@ from immaculate import (
     LowContrast,
     LowInformation,
     Method,
+    Misoriented,
     NearDuplicates,
     OddAspectRatio,
     OddSize,
     Truncated,
-    VerticallyFlipped,
     _core,
     find_issues,
 )
@@ -280,7 +280,7 @@ def test_sscd_matches_crops(tmp_path: Path) -> None:
 def test_sscd_models_are_packaged() -> None:
     assert SSCD_MODEL.is_file()
     assert SSCD_DISTILLED_MODEL.is_file()
-    assert VERTICAL_FLIP_MODEL.is_file()
+    assert ORIENTATION_MODEL.is_file()
     assert (SSCD_MODEL.parent / "SSCD_LICENSE").is_file()
 
 
@@ -685,7 +685,7 @@ def test_issues_runs_only_the_checks_given(tmp_path: Path) -> None:
         grayscale=None,
         low_contrast=None,
         truncated=None,
-        vertically_flipped=None,
+        misoriented=None,
         skipped=[],
     )
 
@@ -761,7 +761,7 @@ def test_skipped_images_have_no_other_issues(tmp_path: Path) -> None:
 
     assert issues.skipped == [corrupt, empty]
     assert all(getattr(issues, name) == [] for name in DEFAULT_CHECKS)
-    assert issues.vertically_flipped is None
+    assert issues.misoriented is None
 
 
 def test_truncated_files_are_found(tmp_path: Path) -> None:
@@ -805,8 +805,8 @@ def test_truncated_files_are_found(tmp_path: Path) -> None:
         (lambda: OddAspectRatio(ratio=1.5), "OddAspectRatio.ratio must be from 0 to 1"),
         (lambda: LowContrast(contrast=-0.1), "LowContrast.contrast must be from 0 to 1"),
         (
-            lambda: VerticallyFlipped(confidence=1.5),
-            "VerticallyFlipped.confidence must be from 0 to 1",
+            lambda: Misoriented(confidence=1.5),
+            "Misoriented.confidence must be from 0 to 1",
         ),
         (lambda: NearDuplicates("ahash"), "Unknown method"),  # ty: ignore[invalid-argument-type]
     ],
@@ -919,9 +919,9 @@ def test_cli_rejects_bad_settings(
     assert message in capsys.readouterr().err
 
 
-def _constant_probability_onnx(probability: float) -> bytes:
-    """Builds a minimal valid ONNX model (opset 17) taking `image: uint8[1, 128, 128, 3]`
-    and outputting `probability: float32[1, 1]` equal to `[[probability]]`."""
+def _constant_probabilities_onnx(probabilities: tuple[float, float, float, float]) -> bytes:
+    """Builds a minimal valid ONNX model (opset 17) taking `image: uint8[1, 192, 192, 3]`
+    and outputting `probabilities: float32[1, 4]` equal to `[list(probabilities)]`."""
     import struct  # noqa: PLC0415
 
     varint_more = 0x80
@@ -952,23 +952,25 @@ def _constant_probability_onnx(probability: float) -> bytes:
         type_proto = field_bytes(1, tensor_type)
         return field_bytes(1, name.encode()) + field_bytes(2, type_proto)
 
-    # Constant initializer `const_prob` of shape [1, 1], float32 (elem_type=1)
+    # Constant initializer `const_probs` of shape [1, 4], float32 (elem_type=1)
     init = (
         field_int(1, 1)
-        + field_int(1, 1)
+        + field_int(1, 4)
         + field_int(2, 1)
-        + field_bytes(8, b"const_prob")
-        + field_bytes(9, struct.pack("<f", probability))
+        + field_bytes(8, b"const_probs")
+        + field_bytes(9, struct.pack("<4f", *probabilities))
     )
     node = (
-        field_bytes(1, b"const_prob") + field_bytes(2, b"probability") + field_bytes(4, b"Identity")
+        field_bytes(1, b"const_probs")
+        + field_bytes(2, b"probabilities")
+        + field_bytes(4, b"Identity")
     )
     # uint8 = 2, float32 = 1
-    graph_input = tensor_value_info("image", 2, [1, 128, 128, 3])
-    graph_output = tensor_value_info("probability", 1, [1, 1])
+    graph_input = tensor_value_info("image", 2, [1, 192, 192, 3])
+    graph_output = tensor_value_info("probabilities", 1, [1, 4])
     graph = (
         field_bytes(1, node)
-        + field_bytes(2, b"constant_flip")
+        + field_bytes(2, b"constant_orientation")
         + field_bytes(5, init)
         + field_bytes(11, graph_input)
         + field_bytes(12, graph_output)
@@ -977,79 +979,80 @@ def _constant_probability_onnx(probability: float) -> bytes:
     return field_int(1, 8) + field_bytes(7, graph) + field_bytes(8, opset)
 
 
-def test_vertically_flipped_check_and_shared_onnx_session(
+def test_misoriented_check_and_shared_onnx_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import immaculate_onnx  # noqa: PLC0415
 
-    model = tmp_path / "vertical_flip.onnx"
-    model.write_bytes(_constant_probability_onnx(0.95))
-    monkeypatch.setitem(immaculate_onnx.MODELS, "vertical_flip", model)
+    model = tmp_path / "orientation.onnx"
+    model.write_bytes(_constant_probabilities_onnx((0.02, 0.95, 0.02, 0.01)))
+    monkeypatch.setitem(immaculate_onnx.MODELS, "orientation", model)
 
     image = save(make_image(1), tmp_path / "a.png")
     corrupt = tmp_path / "corrupt.png"
     corrupt.write_bytes(b"not an image")
 
     # Runs alongside SSCD in the same call, sharing ONNX Runtime's process environment
-    issues = find_issues(
-        tmp_path, [NearDuplicates("sscd_distilled"), VerticallyFlipped(confidence=0.9)]
-    )
-    assert issues.vertically_flipped == [image]
+    issues = find_issues(tmp_path, [NearDuplicates("sscd_distilled"), Misoriented(confidence=0.9)])
+    assert issues.misoriented == {image: 90}
+    assert issues.to_dict()["misoriented"] == {str(image): 90}
     assert issues.skipped == [corrupt]
 
     # Raising confidence above the model's score stops flagging the image
-    strict = find_issues(tmp_path, [VerticallyFlipped(confidence=0.99)])
-    assert strict.vertically_flipped == []
+    strict = find_issues(tmp_path, [Misoriented(confidence=0.99)])
+    assert strict.misoriented == {}
     assert strict.skipped == [corrupt]
 
 
-def test_vertically_flipped_missing_dependencies_and_validation(
+def test_misoriented_missing_dependencies_and_validation(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: None)
     with pytest.raises(ModuleNotFoundError, match=re.escape('pip install "immaculate[onnx]"')):
-        find_issues(tmp_path, [VerticallyFlipped()])
+        find_issues(tmp_path, [Misoriented()])
 
     monkeypatch.undo()
     monkeypatch.setitem(sys.modules, "immaculate_onnx", None)
     monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(tmp_path / "empty_cache"))
     monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
-    with pytest.raises(FileNotFoundError, match="vertically_flipped"):
-        find_issues(tmp_path, [VerticallyFlipped()])
+    with pytest.raises(FileNotFoundError, match="misoriented"):
+        find_issues(tmp_path, [Misoriented()])
 
     monkeypatch.undo()
     import immaculate_onnx  # noqa: PLC0415
 
-    monkeypatch.setitem(immaculate_onnx.MODELS, "vertical_flip", tmp_path / "missing.onnx")
+    monkeypatch.setitem(immaculate_onnx.MODELS, "orientation", tmp_path / "missing.onnx")
     monkeypatch.setenv("IMMACULATE_CACHE_DIR", str(tmp_path / "empty_cache"))
     monkeypatch.delenv("IMMACULATE_MODEL_DIR", raising=False)
-    with pytest.raises(FileNotFoundError, match="vertically_flipped"):
-        find_issues(tmp_path, [VerticallyFlipped()])
+    with pytest.raises(FileNotFoundError, match="misoriented"):
+        find_issues(tmp_path, [Misoriented()])
 
     with pytest.raises(ValueError, match="needs a model"):
         _core.find_issues(
             tmp_path,
-            vertically_flipped=VerticallyFlipped(),
-            onnxruntime=_onnxruntime_library("vertical_flip"),
+            misoriented=Misoriented(),
+            onnxruntime=_onnxruntime_library("orientation"),
         )
     bad_model = tmp_path / "bad.onnx"
     bad_model.write_bytes(b"not a model")
-    with pytest.raises(RuntimeError, match="Couldn't load vertical flip model"):
+    with pytest.raises(RuntimeError, match="Couldn't load orientation model"):
         _core.find_issues(
             tmp_path,
-            vertically_flipped=VerticallyFlipped(),
-            vertical_flip_model=bad_model,
-            onnxruntime=_onnxruntime_library("vertical_flip"),
+            misoriented=Misoriented(),
+            orientation_model=bad_model,
+            onnxruntime=_onnxruntime_library("orientation"),
         )
 
 
-def test_vertically_flipped_real_model_on_example_photo(tmp_path: Path) -> None:
+def test_misoriented_real_model_on_example_photo(tmp_path: Path) -> None:
     example = Path(__file__).resolve().parent.parent / "examples" / "photos" / "blue_tit.jpg"
     image = Image.open(example).convert("RGB")
     upright = save(image, tmp_path / "upright.jpg", quality=92)
-    flipped = save(ImageOps.flip(image), tmp_path / "flipped.jpg", quality=92)
+    rot90 = save(image.transpose(Image.Transpose.ROTATE_270), tmp_path / "rot90.jpg", quality=92)
+    rot180 = save(image.transpose(Image.Transpose.ROTATE_180), tmp_path / "rot180.jpg", quality=92)
+    rot270 = save(image.transpose(Image.Transpose.ROTATE_90), tmp_path / "rot270.jpg", quality=92)
 
-    issues = find_issues(tmp_path, [VerticallyFlipped()])
+    issues = find_issues(tmp_path, [Misoriented(confidence=0.75)])
 
-    assert issues.vertically_flipped == [flipped]
-    assert upright not in issues.vertically_flipped
+    assert issues.misoriented == {rot90: 90, rot180: 180, rot270: 270}
+    assert upright not in issues.misoriented

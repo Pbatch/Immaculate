@@ -32,7 +32,7 @@ from pathlib import Path
 
 from benchmark_datasets.base_dataset import Dataset
 from benchmark_datasets.cifar import CIFAR10, CIFAR100
-from benchmark_datasets.copydays import Copydays, CopydaysFlipped
+from benchmark_datasets.copydays import Copydays, CopydaysOrientation
 from benchmark_datasets.disc import DISC2021
 from benchmark_datasets.ukbench import UKBench, UKBenchExact, UKBenchTransformed
 from checkers.base_checker import CHECKS, IMAGE_EXTENSIONS
@@ -64,7 +64,7 @@ DATASETS: dict[str, Dataset] = {
         UKBenchTransformed(),
         UKBenchExact(),
         Copydays(),
-        CopydaysFlipped(),
+        CopydaysOrientation(),
         CIFAR10(),
         CIFAR100(),
         DISC2021(),

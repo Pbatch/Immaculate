@@ -18,7 +18,7 @@ type IssueName = Literal[
     "grayscale",
     "low_contrast",
     "truncated",
-    "vertically_flipped",
+    "misoriented",
 ]
 """A check's name, as in its `name`, the fields of `Issues` and the command line."""
 
@@ -209,15 +209,20 @@ class Truncated:
 
 
 @dataclass(frozen=True)
-class VerticallyFlipped:
-    """Find upside-down (vertically flipped) images: those scored at least `confidence` by a
-    small MobileNetV4 ONNX classifier on the image resized to 128x128.
+class Misoriented:
+    """Find misoriented (rotated 90°, 180°, or 270°) images: those whose highest non-upright
+    orientation probability from a distilled 4-way MobileNetV4 ONNX classifier (run on the
+    image resized to 192x192) is at least `confidence`.
+
+    `Issues.misoriented` maps each flagged path to its predicted clockwise rotation (`90`,
+    `180`, or `270`), which is also the counter-clockwise angle to pass to
+    `PIL.Image.rotate(angle, expand=True)` to make it upright.
 
     Requires the `onnx` extra (`pip install "immaculate[onnx]"`), which installs ONNX Runtime
     and the model. Not run by default unless included in `issues`.
     """
 
-    name: ClassVar[IssueName] = "vertically_flipped"
+    name: ClassVar[IssueName] = "misoriented"
     confidence: float = 0.9
 
     def __post_init__(self) -> None:
@@ -236,7 +241,7 @@ type Check = (
     | Grayscale
     | LowContrast
     | Truncated
-    | VerticallyFlipped
+    | Misoriented
 )
 """A check `find_issues` can run, with its settings."""
 
@@ -247,6 +252,6 @@ CHECKS: dict[str, type[Check]] = {check.name: check for check in CHECK_TYPES}
 """Each check's class, by name."""
 
 DEFAULT_CHECKS: dict[str, type[Check]] = {
-    name: check for name, check in CHECKS.items() if check is not VerticallyFlipped
+    name: check for name, check in CHECKS.items() if check is not Misoriented
 }
 """Checks run when `issues` isn't given: every fast, zero-dependency check."""

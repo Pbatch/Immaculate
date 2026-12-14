@@ -25,7 +25,7 @@ CHECKS = (
     "low_contrast",
     "truncated",
     "corrupt",
-    "vertically_flipped",
+    "misoriented",
 )
 """Every check a `Checker` can implement, each as its method `find_<check>`."""
 
@@ -93,8 +93,8 @@ class Checker(Protocol):
         """The images in `images_dir` that can't be decoded at all."""
         raise NotImplementedError
 
-    def find_vertically_flipped(self, images_dir: Path) -> Images:
-        """The upside-down (vertically flipped) images in `images_dir`."""
+    def find_misoriented(self, images_dir: Path) -> Images:
+        """The misoriented (rotated 90°, 180°, or 270°) images in `images_dir`."""
         raise NotImplementedError
 
     def find_issues(self, images_dir: Path, checks: list[str]) -> dict[str, Found]:

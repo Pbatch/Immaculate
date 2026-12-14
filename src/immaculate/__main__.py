@@ -36,7 +36,7 @@ IMAGE_TITLES: dict[str, str] = {
     "grayscale": "Grayscale",
     "low_contrast": "Low contrast",
     "truncated": "Truncated",
-    "vertically_flipped": "Vertically flipped",
+    "misoriented": "Misoriented",
 }
 """Titles of the issues that find single images, by name."""
 
@@ -57,7 +57,10 @@ def format_text(issues: Issues) -> str:
                 lines.extend(f"  {path}" for path in duplicate_set)
         elif name != "skipped":
             lines = [f"{IMAGE_TITLES[name]}: {plural(len(found), 'image')}"]
-            lines.extend(f"  {path}" for path in found)
+            if isinstance(found, dict):
+                lines.extend(f"  {path} ({angle}°)" for path, angle in found.items())
+            else:
+                lines.extend(f"  {path}" for path in found)
         elif found:
             lines = [f"Skipped (could not decode or empty): {len(found)}"]
             lines.extend(f"  {path}" for path in found)
@@ -207,7 +210,7 @@ def cli(argv: list[str] | None = None) -> None:
         metavar="ISSUE",
         help=(
             f"issues to look for, from {', '.join(ISSUE_NAMES)} "
-            "(default: all except vertically_flipped)"
+            "(default: all except misoriented)"
         ),
     )
     parser.add_argument(

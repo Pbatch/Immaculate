@@ -25,12 +25,12 @@ uv run benchmark/benchmark_checks.py --check duplicates dark light blurry low_in
 | Immaculate (`pdq`) | 2.78 s | 56 MiB | 10,782 | 100% | 39.9% |
 | czkawka | 3.72 s | 61 MiB | 31 | 100% | 0.1% |
 | imagehash (`pHash`) | 4.06 s | 470 MiB | 1,693 | 100% | 6.3% |
+| Immaculate (`sscd_distilled`) | 14.10 s | 272 MiB | 17,425 | 100% | 64.5% |
 | czkawka (rotations and flips) | 23.49 s | 116 MiB | 4,359 | 100% | 16.1% |
 | CleanVision | 26.03 s | 520 MiB | 1,693 | 100% | 6.3% |
 | fastdup | 32.26 s | 279 MiB | 9,443 | 100% | 35.0% |
-| Immaculate (`sscd_distilled`) | 36.71 s | 141 MiB | 19,886 | 100% | 73.6% |
-| imagededup (`CNN`) | 65.00 s | 1,414 MiB | 20,620 | 98.8% | 75.5% |
-| Immaculate (`sscd`) | 172.51 s | 189 MiB | 23,196 | 100% | **85.9%** |
+| imagededup (`CNN`) | 65.00 s | 1,414 MiB | 20,620 | 98.8% | **75.5%** |
+| Immaculate (`sscd`) | 99.71 s | 685 MiB | 19,640 | 99.8% | 72.6% |
 
 ```bash
 uv run benchmark/benchmark_checks.py --dataset ukbench-transformed --check duplicates --checker immaculate immaculate-phash immaculate-sscd immaculate-sscd-distilled imagededup-cnn cleanvision fastdup imagehash czkawka czkawka-dihedral
@@ -45,7 +45,7 @@ uv run benchmark/benchmark_checks.py --dataset ukbench-transformed --check dupli
 | Immaculate (`pdq`) | **23.48 s** | **146 MiB** | 1,731 | 100% | 17.3% |
 | imagehash (`pHash`) | 35.89 s | 620 MiB | 316 | 100% | 3.2% |
 | czkawka | 38.64 s | 194 MiB | 89 | 96.6% | 0.9% |
-| Immaculate (`sscd_distilled`) | 243.23 s | 488 MiB | 1,987 | 99.9% | **19.9%** |
+| Immaculate (`sscd_distilled`) | 143.70 s | 382 MiB | 2,267 | 99.9% | **22.6%** |
 
 ```bash
 uv run benchmark/benchmark_checks.py --dataset disc2021 --check duplicates --checker immaculate immaculate-sscd-distilled czkawka imagehash
@@ -178,4 +178,20 @@ uv run benchmark/benchmark_checks.py --check truncated --checker immaculate --im
 
 ```bash
 uv run benchmark/benchmark_checks.py --check corrupt --checker immaculate fastdup czkawka --images 250
+```
+
+## Orientation
+
+### Copydays 4-way orientation (628 images, 471 misoriented)
+
+The 157 original photos from [INRIA Copydays](https://thoth.inrialpes.fr/~jegou/data.php.html#copydays) (with EXIF orientation applied and 9 sideways originals corrected in [`patch.jsonl`](../benchmark/benchmark_datasets/patch.jsonl)), saved in all four orientations: upright (`0°`) and rotated `90°`, `180°`, and `270°` clockwise. Immaculate runs at its default `confidence=0.9`, favouring precision over recall (and staying quiet on orientation-invariant imagery).
+
+| | Time | Peak memory | Images found | Precision | Recall |
+|---|---:|---:|---:|---:|---:|
+| Immaculate | **2.83 s** | **683 MiB** | 383 | **98.4%** | 80.0% |
+| check-orientation | 37.41 s | 1,913 MiB | 468 | 97.6% | 97.0% |
+| deep-image-orientation | 58.56 s | 3,024 MiB | 476 | 97.3% | **98.3%** |
+
+```bash
+uv run benchmark/benchmark_checks.py --dataset copydays-orientation --check misoriented --checker immaculate deep-image-orientation check-orientation
 ```

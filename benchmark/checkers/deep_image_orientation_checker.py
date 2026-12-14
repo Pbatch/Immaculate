@@ -13,7 +13,7 @@ RESIZE_SIZE = IMAGE_SIZE + 32
 MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
 STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 BATCH_SIZE = 32
-UPSIDE_DOWN_CLASS = 2
+UPRIGHT_CLASS = 0
 """Class indices from DuarteBarbosa/deep-image-orientation-detection:
 0 = 0°, 1 = 90° CW, 2 = 180°, 3 = 90° CCW."""
 
@@ -35,11 +35,11 @@ def preprocess(path: Path) -> np.ndarray | None:
 
 class DeepImageOrientationChecker(Checker):
     """DuarteBarbosa's EfficientNetV2 4-way orientation classifier (`orientation_model_v2_0.9882`),
-    run via ONNX Runtime on CPU. Flags images predicted as 180° (class 2)."""
+    run via ONNX Runtime on CPU. Flags images predicted as non-upright (90°, 180°, or 270°)."""
 
     name = "deep-image-orientation"
 
-    def find_vertically_flipped(self, images_dir: Path) -> Images:
+    def find_misoriented(self, images_dir: Path) -> Images:
         import onnxruntime as ort  # noqa: PLC0415
         from huggingface_hub import hf_hub_download  # noqa: PLC0415
 
@@ -89,5 +89,5 @@ class DeepImageOrientationChecker(Checker):
         logits = session.run(None, {input_name: np.stack(arrays)})[0]
         predictions = np.argmax(logits, axis=1)
         for path, pred in zip(paths, predictions, strict=True):
-            if int(pred) == UPSIDE_DOWN_CLASS:
+            if int(pred) != UPRIGHT_CLASS:
                 flipped.add(path.resolve())
