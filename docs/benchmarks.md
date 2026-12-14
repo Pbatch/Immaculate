@@ -184,7 +184,7 @@ uv run benchmark/benchmark_checks.py --check corrupt --checker immaculate fastdu
 
 ### Copydays 4-way orientation (628 images, 471 misoriented)
 
-The 157 original photos from [INRIA Copydays](https://thoth.inrialpes.fr/~jegou/data.php.html#copydays) (with EXIF orientation applied and 9 sideways originals corrected in [`patch.jsonl`](../benchmark/benchmark_datasets/patch.jsonl)), saved in all four orientations: upright (`0°`) and rotated `90°`, `180°`, and `270°` clockwise. Immaculate runs at its default `confidence=0.9`, favouring precision over recall (and staying quiet on orientation-invariant imagery).
+The 157 original photos from [INRIA Copydays](https://thoth.inrialpes.fr/~jegou/data.php.html#copydays) (with EXIF orientation applied and 9 sideways originals corrected in `benchmark/benchmark_datasets/patch.jsonl`), saved in all four orientations: upright (`0°`) and rotated `90°`, `180°`, and `270°` clockwise. Immaculate runs at its default `confidence=0.9`, favouring precision over recall (and staying quiet on orientation-invariant imagery).
 
 | | Time | Peak memory | Images found | Precision | Recall |
 |---|---:|---:|---:|---:|---:|

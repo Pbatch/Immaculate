@@ -87,8 +87,4 @@ class CopydaysOrientation(Dataset):
     def image_ground_truth(self, images_dir: Path, check: str) -> set[Path] | None:
         if check != "misoriented":
             return None
-        return {
-            path.resolve()
-            for path in images_dir.glob("*.jpg")
-            if not path.stem.endswith("_0")
-        }
+        return {path.resolve() for path in images_dir.glob("*.jpg") if not path.stem.endswith("_0")}

@@ -209,8 +209,7 @@ def cli(argv: list[str] | None = None) -> None:
         default=list(DEFAULT_CHECKS),
         metavar="ISSUE",
         help=(
-            f"issues to look for, from {', '.join(ISSUE_NAMES)} "
-            "(default: all except misoriented)"
+            f"issues to look for, from {', '.join(ISSUE_NAMES)} (default: all except misoriented)"
         ),
     )
     parser.add_argument(
