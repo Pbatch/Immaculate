@@ -166,7 +166,7 @@ def test_hashes_are_unchanged(tmp_path: Path, name: str, phash: int, pdq: str) -
 
 
 def test_version() -> None:
-    assert immaculate.__version__ == "0.4.0"
+    assert immaculate.__version__ == "0.5.0"
 
 
 def test_exact_duplicates_match_on_pixels_not_file_bytes(tmp_path: Path) -> None:
