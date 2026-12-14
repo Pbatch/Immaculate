@@ -14,7 +14,7 @@ dependencies = []
 
 [project.optional-dependencies]
 onnx = [
-    # Runs the ONNX-backed checks ("sscd", "sscd_distilled", "vertically_flipped"); models are
+    # Runs the ONNX-backed checks ("sscd", "sscd_distilled", "misoriented"); models are
     # downloaded on demand from Hugging Face Hub and cached locally. The Rust bindings need 1.17+.
     "onnxruntime>=1.17",
 ]

@@ -3,7 +3,7 @@ name = "benchmark-immaculate"
 version = "0"
 requires-python = "==3.12.*"
 dependencies = [
-    "immaculate[onnx]",
+    "immaculate",
     "immaculate-onnx",
     "loguru==0.8.0",
     "onnxruntime==1.32.0",
